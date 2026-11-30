@@ -3,7 +3,7 @@
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing, Microsoft.VisualBasic
 try {
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-$global:appVersion = '2026-11-30.6'
+$global:appVersion = '2026-11-30.7'
 
 function Get-VerNum([string]$v) { try { $q = $v.Trim().Split('.'); return ([int64]($q[0].Replace('-', '')) * 1000 + [int64]$q[1]) } catch { return [int64]0 } }
 function Get-TextVer([string]$t) { if ($t -match "appVersion = '([^']+)'") { return $matches[1] } else { return '' } }
@@ -933,7 +933,7 @@ public class FxView : Control {
   }
   Label editLink;
   bool editing;
-  public void Open() { editing = false; form.App.LoadWebFx(); Rebuild(); Visible = true; BringToFront(); list.Focus(); }
+  public void Open() { editing = false; Rebuild(); Visible = true; BringToFront(); list.Focus(); }
   public void ApplyTheme() { BackColor = OsUi.Bg; close.BackColor = OsUi.Bg; list.BackColor = OsUi.Bg; editLink.BackColor = OsUi.Bg; editLink.ForeColor = OsUi.Blue; Rebuild(); Invalidate(true); }
   Label Head(string t, int y, int w) {
     Label l = new Label(); l.Text = t; l.Font = fHead; l.ForeColor = OsUi.Mute; l.BackColor = OsUi.Bg; l.AutoSize = false; l.AutoEllipsis = true;
@@ -962,7 +962,7 @@ public class FxView : Control {
     };
     return b;
   }
-  // the list: my 5 sounds first, then every sound of myinstants.com Morocco
+  // the list: my sounds (the myinstants.com list was removed on request)
   public void Rebuild() {
     if (list == null) return;
     if (editLink != null) { editLink.Text = editing ? "Done" : "Edit list"; editLink.ForeColor = OsUi.Blue; editLink.BackColor = OsUi.Bg; editLink.Location = new Point(Width - 60 - editLink.PreferredWidth, 22); }
@@ -976,13 +976,6 @@ public class FxView : Control {
     list.Controls.Add(Head("MY SOUNDS", y, w)); y += 26;
     if (editing) { Label tip = Head("Click a sound to hide it or show it again. Click Done when finished.", y, w); tip.Font = fSub; tip.Height = 36; list.Controls.Add(tip); y += 40; }
     for (int i = 0; i < OsUi.FxNames.Length; i++) { if (!editing && a.FxHidden("local:" + OsUi.FxNames[i])) continue; list.Controls.Add(Btn(OsUi.FxNames[i], null, OsUi.Purple, y, w)); y += 42; }
-    y += 8;
-    list.Controls.Add(Head("MYINSTANTS - MOROCCO", y, w)); y += 26;
-    if (a.WebFx.Count == 0) {
-      string st = a.WebFxState == "fail" ? "Couldn't load myinstants.com. Check the internet and open this page again." : "Loading sounds from myinstants.com...";
-      Label l = Head(st, y, w); l.Font = fSub; l.Height = 40; list.Controls.Add(l); y += 44;
-    }
-    foreach (string[] s in a.WebFx) { if (!editing && a.FxHidden(s[1])) continue; list.Controls.Add(Btn(s[0], s[1], OsUi.Blue, y, w)); y += 42; }
     Label pad = new Label(); pad.Bounds = new Rectangle(0, y, 1, 8); pad.BackColor = OsUi.Bg; list.Controls.Add(pad);
     list.ResumeLayout();
     try { list.AutoScrollPosition = new Point(-keep.X, -keep.Y); } catch { }
