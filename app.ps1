@@ -3,7 +3,7 @@
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing, Microsoft.VisualBasic
 try {
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-$global:appVersion = '2026-11-30.3'
+$global:appVersion = '2026-11-30.4'
 
 function Get-VerNum([string]$v) { try { $q = $v.Trim().Split('.'); return ([int64]($q[0].Replace('-', '')) * 1000 + [int64]$q[1]) } catch { return [int64]0 } }
 function Get-TextVer([string]$t) { if ($t -match "appVersion = '([^']+)'") { return $matches[1] } else { return '' } }
@@ -867,6 +867,7 @@ public class ChatForm : Form {
     Rectangle wa = Screen.PrimaryScreen.WorkingArea;
     Location = new Point(wa.Right - Width - 16, wa.Bottom - Height - 16);
   }
+  public void FxChanged() { if (fxPage != null && fxPage.Visible) fxPage.Rebuild(); }
   public void FocusInput() { try { input.Focus(); } catch { } }
   void StartLive() {
     using (ConfirmForm c = new ConfirmForm("Share your screen?", "Your colleague sees your screen (every 5 s) until you press Stop.", "Share screen", OsUi.Blue)) {
@@ -904,30 +905,59 @@ public class ChatForm : Form {
 public class FxView : Control {
   ChatForm form;
   IconBtn close;
-  RoundBtn[] btns = new RoundBtn[OsUi.FxNames.Length];
+  Panel list;
   Font fTitle = new Font("Segoe UI Semibold", 14f);
   Font fSub = new Font("Segoe UI", 9f);
+  Font fHead = new Font("Segoe UI Semibold", 9.5f);
+  Font fBtn = new Font("Segoe UI", 10f);
   public FxView(ChatForm f) {
     SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
     form = f; BackColor = OsUi.Bg;
     close = new IconBtn("close"); Controls.Add(close);
     close.Click += delegate { Visible = false; form.FocusInput(); };
-    for (int i = 0; i < btns.Length; i++) {
-      RoundBtn b = new RoundBtn(OsUi.FxNames[i], OsUi.Purple, Color.White); b.Dot = OsUi.Purple; b.Font = new Font("Segoe UI", 10.5f); b.Tag = i;
-      b.Click += delegate(object o, EventArgs e) {
-        int k = (int)((Control)o).Tag;
-        form.App.Send(OsUi.FxNames[k], "fx"); form.App.PlayFx(OsUi.FxNames[k]);
-        Visible = false; form.FocusInput();
-      };
-      btns[i] = b; Controls.Add(b);
-    }
+    list = new Panel(); list.AutoScroll = true; list.BackColor = OsUi.Bg; Controls.Add(list);
   }
-  public void Open() { Visible = true; BringToFront(); Focus(); }
-  public void ApplyTheme() { BackColor = OsUi.Bg; close.BackColor = OsUi.Bg; foreach (RoundBtn b in btns) b.BackColor = OsUi.Bg; Invalidate(true); }
+  public void Open() { form.App.LoadWebFx(); Rebuild(); Visible = true; BringToFront(); list.Focus(); }
+  public void ApplyTheme() { BackColor = OsUi.Bg; close.BackColor = OsUi.Bg; list.BackColor = OsUi.Bg; Rebuild(); Invalidate(true); }
+  Label Head(string t, int y, int w) {
+    Label l = new Label(); l.Text = t; l.Font = fHead; l.ForeColor = OsUi.Mute; l.BackColor = OsUi.Bg; l.AutoSize = false; l.AutoEllipsis = true;
+    l.Bounds = new Rectangle(2, y, w, 22); return l;
+  }
+  RoundBtn Btn(string title, string url, Color dot, int y, int w) {
+    RoundBtn b = new RoundBtn(title, dot, Color.White); b.Dot = dot; b.Font = fBtn; b.BackColor = OsUi.Bg;
+    b.Bounds = new Rectangle(0, y, w, 36);
+    b.Click += delegate {
+      if (url == null) { form.App.Send(title, "fx"); form.App.PlayFx(title); }
+      else { form.App.Send(title, "fx", url, null); form.App.PlayWebFx(url); }
+      Visible = false; form.FocusInput();
+    };
+    return b;
+  }
+  // the list: my 5 sounds first, then every sound of myinstants.com Morocco
+  public void Rebuild() {
+    if (list == null) return;
+    list.SuspendLayout();
+    List<Control> old = new List<Control>(); foreach (Control c in list.Controls) old.Add(c);
+    list.Controls.Clear(); foreach (Control c in old) c.Dispose();
+    int w = list.ClientSize.Width - SystemInformation.VerticalScrollBarWidth - 4; if (w < 100) w = 100;
+    int y = 0;
+    list.Controls.Add(Head("MY SOUNDS", y, w)); y += 26;
+    for (int i = 0; i < OsUi.FxNames.Length; i++) { list.Controls.Add(Btn(OsUi.FxNames[i], null, OsUi.Purple, y, w)); y += 42; }
+    y += 8;
+    list.Controls.Add(Head("MYINSTANTS - MOROCCO", y, w)); y += 26;
+    OsApp a = form.App;
+    if (a.WebFx.Count == 0) {
+      string st = a.WebFxState == "fail" ? "Couldn't load myinstants.com. Check the internet and open this page again." : "Loading sounds from myinstants.com...";
+      Label l = Head(st, y, w); l.Font = fSub; l.Height = 40; list.Controls.Add(l); y += 44;
+    }
+    foreach (string[] s in a.WebFx) { list.Controls.Add(Btn(s[0], s[1], OsUi.Blue, y, w)); y += 42; }
+    Label pad = new Label(); pad.Bounds = new Rectangle(0, y, 1, 8); pad.BackColor = OsUi.Bg; list.Controls.Add(pad);
+    list.ResumeLayout();
+  }
   protected override void OnResize(EventArgs e) {
     base.OnResize(e);
     close.Bounds = new Rectangle(Width - 50, 16, 38, 38);
-    for (int i = 0; i < btns.Length; i++) btns[i].Bounds = new Rectangle(16, 84 + i * 54, Width - 32, 44);
+    if (list != null) { list.Bounds = new Rectangle(16, 74, Width - 20, Height - 84); if (Visible) Rebuild(); }
   }
   protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); if (e.Button == MouseButtons.Left && e.Y < 70) OsNative.Drag(form); }
   protected override void OnPaint(PaintEventArgs e) {
@@ -1819,6 +1849,85 @@ public class OsApp : ApplicationContext {
   public void PlayCry() { Duck(); if (VoiceOn) PlayFile("cry"); }
   public void PlayAngry() { Duck(); if (VoiceOn) PlayFile("angry"); }
   public void PlayCringe() { Duck(); if (VoiceOn) PlayFile("cringe"); }
+  // ---- sounds from myinstants.com (Morocco page), loaded on the PC and cached ----
+  public List<string[]> WebFx = new List<string[]>();
+  public string WebFxState = "";
+  bool webFxStarted;
+  static string WebGet(string u) {
+    using (WebClient wc = new WebClient()) {
+      wc.Encoding = Encoding.UTF8;
+      wc.Headers[HttpRequestHeader.UserAgent] = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36";
+      return wc.DownloadString(u);
+    }
+  }
+  public void LoadWebFx() {
+    if (webFxStarted) return;
+    webFxStarted = true;
+    string cache = Path.Combine(cfgDir, "myinstants.txt");
+    try { if (File.Exists(cache)) foreach (string line in File.ReadAllLines(cache, Encoding.UTF8)) { string[] p = line.Split('\t'); if (p.Length == 2) WebFx.Add(p); } } catch { }
+    WebFxState = WebFx.Count > 0 ? "ok" : "loading";
+    SynchronizationContext ui = SynchronizationContext.Current;
+    ThreadPool.QueueUserWorkItem(delegate {
+      List<string[]> got = new List<string[]>();
+      List<string> seen = new List<string>();
+      for (int pg = 1; pg <= 15; pg++) {
+        string html = null;
+        try { html = WebGet("https://www.myinstants.com/en/index/ma/" + (pg > 1 ? "?page=" + pg.ToString(CultureInfo.InvariantCulture) : "")); } catch { }
+        if (html == null) break;
+        int added = 0;
+        foreach (System.Text.RegularExpressions.Match mt in System.Text.RegularExpressions.Regex.Matches(html, @"play\('(/media/sounds/[^']+\.mp3)'[\s\S]*?class=""instant-link[^""]*""[^>]*>([^<]*)<")) {
+          string path = mt.Groups[1].Value;
+          if (seen.Contains(path)) continue;
+          seen.Add(path);
+          string title = WebUtility.HtmlDecode(mt.Groups[2].Value).Replace('\t', ' ').Replace('\r', ' ').Replace('\n', ' ').Trim();
+          if (title == "") continue;
+          got.Add(new string[] { title, "https://www.myinstants.com" + path }); added++;
+        }
+        if (added == 0) break;
+      }
+      if (got.Count > 0) {
+        try {
+          List<string> lines = new List<string>(); foreach (string[] s in got) lines.Add(s[0] + "\t" + s[1]);
+          Directory.CreateDirectory(cfgDir); File.WriteAllLines(cache, lines.ToArray(), Encoding.UTF8);
+        } catch { }
+      }
+      SendOrPostCallback done = delegate {
+        if (got.Count > 0) { WebFx = got; WebFxState = "ok"; } else if (WebFx.Count == 0) WebFxState = "fail";
+        if (got.Count == 0) webFxStarted = false;
+        try { Chat.FxChanged(); } catch { }
+      };
+      if (ui != null) ui.Post(done, null); else done(null);
+    });
+  }
+  // plays a myinstants mp3 (downloaded once into the fxcache folder)
+  public void PlayWebFx(string url) {
+    if (url == null || !url.StartsWith("https://www.myinstants.com/media/sounds/", StringComparison.OrdinalIgnoreCase) || !url.EndsWith(".mp3", StringComparison.OrdinalIgnoreCase)) return;
+    Duck();
+    if (!VoiceOn) return;
+    string name = Path.GetFileName(new Uri(url).AbsolutePath);
+    foreach (char ch in Path.GetInvalidFileNameChars()) name = name.Replace(ch, '_');
+    string dir = Path.Combine(cfgDir, "fxcache"), f = Path.Combine(dir, name);
+    SynchronizationContext ui = SynchronizationContext.Current;
+    if (File.Exists(f) && new FileInfo(f).Length > 500) { PlayMp3(f); return; }
+    ThreadPool.QueueUserWorkItem(delegate {
+      try {
+        Directory.CreateDirectory(dir);
+        using (WebClient wc = new WebClient()) {
+          wc.Headers[HttpRequestHeader.UserAgent] = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36";
+          wc.DownloadFile(url, f + ".tmp");
+        }
+        if (File.Exists(f)) File.Delete(f);
+        File.Move(f + ".tmp", f);
+        if (ui != null) ui.Post(delegate { PlayMp3(f); }, null); else PlayMp3(f);
+      } catch { try { File.Delete(f + ".tmp"); } catch { } }
+    });
+  }
+  void PlayMp3(string f) {
+    try {
+      OsNative.mciSendString("close osfx", null, 0, IntPtr.Zero);
+      if (OsNative.mciSendString("open \"" + f + "\" type mpegvideo alias osfx", null, 0, IntPtr.Zero) == 0) OsNative.mciSendString("play osfx", null, 0, IntPtr.Zero);
+    } catch { }
+  }
   public void PlayFx(string name) { int i = OsUi.FxIndex(name); if (i < 0) return; Duck(); if (VoiceOn) PlayFile(OsUi.FxKeys[i]); }
   void StartAlert(string kind, string from, string text) { StartAlert(kind, from, text, true); }
   void StartAlert(string kind, string from, string text, bool speak) {
@@ -2099,7 +2208,7 @@ public class OsApp : ApplicationContext {
       if (m.Type == "cry") PlayCry();
       if (m.Type == "angry") PlayAngry();
       if (m.Type == "cringe") PlayCringe();
-      if (m.Type == "fx") PlayFx(m.Text);
+      if (m.Type == "fx") { if (m.Url != "") PlayWebFx(m.Url); else PlayFx(m.Text); }
       if (m.Type == "music") { MusicOffer = m.Name; offerSeen = DateTime.Now; if (Strip != null) Strip.Follow(); StartAlert("music", m.Name, "", false); litText["music"] = m.Name + " is sharing music - click to listen"; Pill.Invalidate(); return; }
       if (OsUi.IsSignal(m.Type)) StartAlert(m.Type, m.Name, m.Text);
       else if (!ChatActive()) { Unread++; StartAlert("msg", m.Name, m.Text, !OsUi.IsPic(m.Type) && m.Type != "fx"); }
