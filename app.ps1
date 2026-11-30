@@ -3,7 +3,7 @@
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing, Microsoft.VisualBasic
 try {
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-$global:appVersion = '2026-11-30.1'
+$global:appVersion = '2026-11-30.2'
 
 function Get-VerNum([string]$v) { try { $q = $v.Trim().Split('.'); return ([int64]($q[0].Replace('-', '')) * 1000 + [int64]$q[1]) } catch { return [int64]0 } }
 function Get-TextVer([string]$t) { if ($t -match "appVersion = '([^']+)'") { return $matches[1] } else { return '' } }
@@ -287,6 +287,10 @@ public static class OsUi {
   public const string AngryText = "rani m9ele9!";
   public static bool IsPic(string t) { return t == "joke" || t == "cry" || t == "angry" || t == "cringe"; }
   public const string CringeText = "WA LHERGAWI";
+  // sound effects page: each effect has its own button; the sound file is sounds/fx<n>.wav
+  public static string[] FxNames = new string[] { "B9afiya lhal", "W lkhdma lkhdma", "Jatou zmirld", "Faaah", "L3n amoun likom" };
+  public static string[] FxKeys = new string[] { "fx1", "fx2", "fx3", "fx4", "fx5" };
+  public static int FxIndex(string name) { for (int i = 0; i < FxNames.Length; i++) if (FxNames[i] == name) return i; return -1; }
   static Image cringe;
   // the cringe picture, shown above the "cringe" message
   public static Image CringeImage() {
@@ -403,7 +407,7 @@ public class IconBtn : Control {
     if (hover) { using (GraphicsPath p = OsUi.Round(r, 8)) using (SolidBrush b = new SolidBrush(OsUi.Hover())) g.FillPath(b, p); }
     if (Outline) { using (GraphicsPath p = OsUi.Round(r, 8)) using (Pen pn = new Pen(OsUi.Blue, 1)) g.DrawPath(pn, p); }
     float cx = Width / 2f, cy = Height / 2f;
-    Color col = (Kind == "screen" || Kind == "gear" || Kind == "min" || Kind == "expand" || Kind == "close") ? OsUi.Mute : OsUi.Ink;
+    Color col = (Kind == "screen" || Kind == "gear" || Kind == "fx" || Kind == "min" || Kind == "expand" || Kind == "close") ? OsUi.Mute : OsUi.Ink;
     using (Pen pen = new Pen(col, 1.8f)) {
       pen.StartCap = LineCap.Round; pen.EndCap = LineCap.Round; pen.LineJoin = LineJoin.Round;
       if (Kind == "close") {
@@ -432,6 +436,10 @@ public class IconBtn : Control {
           g.DrawArc(jp, cx - 5.5f, cy - 5, 4, 3, 200, 140); g.DrawArc(jp, cx + 1.5f, cy - 5, 4, 3, 200, 140);
         }
         using (SolidBrush tb = new SolidBrush(Color.FromArgb(79, 195, 247))) { g.FillEllipse(tb, cx - 5.5f, cy - 1.5f, 2.6f, 4.5f); g.FillEllipse(tb, cx + 3f, cy - 1.5f, 2.6f, 4.5f); }
+      } else if (Kind == "fx") {
+        g.DrawPolygon(pen, new PointF[] { new PointF(cx - 8, cy - 3), new PointF(cx - 4, cy - 3), new PointF(cx + 1, cy - 7), new PointF(cx + 1, cy + 7), new PointF(cx - 4, cy + 3), new PointF(cx - 8, cy + 3) });
+        g.DrawArc(pen, cx - 1, cy - 4, 8, 8, -50, 100);
+        g.DrawArc(pen, cx - 3, cy - 7.5f, 14, 15, -50, 100);
       } else if (Kind == "cringe") {
         using (Pen jp = new Pen(OsUi.Yellow, 1.8f)) {
           g.DrawEllipse(jp, cx - 8, cy - 8, 16, 16);
@@ -661,13 +669,13 @@ public class ConfirmForm : Form {
 
 public class Header : Control {
   ChatForm form;
-  public IconBtn Expand, Close, Min, Gear;
+  public IconBtn Expand, Close, Min, Gear, Fx;
   Font fTitle = new Font("Segoe UI Semibold", 14f);
   Font fSub = new Font("Segoe UI", 9f);
   public Header(ChatForm f) {
     SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
     form = f; BackColor = OsUi.Bg;
-    Gear = new IconBtn("gear"); Min = new IconBtn("min"); Expand = new IconBtn("expand"); Close = new IconBtn("close");
+    Gear = new IconBtn("gear"); Min = new IconBtn("min"); Expand = new IconBtn("expand"); Close = new IconBtn("close"); Fx = new IconBtn("fx"); Controls.Add(Fx);
     Controls.Add(Gear); Controls.Add(Min); Controls.Add(Expand); Controls.Add(Close);
   }
   protected override void OnResize(EventArgs e) {
@@ -676,6 +684,7 @@ public class Header : Control {
     Expand.Bounds = new Rectangle(Width - 94, 16, 38, 38);
     Min.Bounds = new Rectangle(Width - 138, 16, 38, 38);
     Gear.Bounds = new Rectangle(Width - 182, 16, 38, 38);
+    Fx.Bounds = new Rectangle(Width - 226, 16, 38, 38);
   }
   protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); if (e.Button == MouseButtons.Left) OsNative.Drag(form); }
   protected override void OnPaint(PaintEventArgs e) {
@@ -700,6 +709,7 @@ public class ChatForm : Form {
   public bool Quitting;
   bool wide;
   SettingsView settings;
+  FxView fxPage;
 
   public ChatForm(OsApp app) {
     App = app;
@@ -758,10 +768,13 @@ public class ChatForm : Form {
     bRed.Click += delegate { Signal("red"); };
     bYel.Click += delegate { Signal("yellow"); };
     bGrn.Click += delegate { Signal("green"); };
-    KeyDown += delegate(object o, KeyEventArgs e) { if (e.KeyCode == Keys.Escape) { if (settings.Visible) settings.Visible = false; else Hide(); } };
+    KeyDown += delegate(object o, KeyEventArgs e) { if (e.KeyCode == Keys.Escape) { if (settings.Visible) settings.Visible = false; else if (fxPage.Visible) fxPage.Visible = false; else Hide(); } };
     settings = new SettingsView(this); settings.Visible = false;
     Controls.Add(settings);
     Head.Gear.Click += delegate { settings.Open(); };
+    fxPage = new FxView(this); fxPage.Visible = false;
+    Controls.Add(fxPage);
+    Head.Fx.Click += delegate { fxPage.Open(); };
     DoLayout(); LayoutSignals(); LayoutBottom();
   }
   protected override CreateParams CreateParams {
@@ -789,12 +802,14 @@ public class ChatForm : Form {
     bottom.Bounds = new Rectangle(1, h + 1 - 72, w, 72);
     View.Bounds = new Rectangle(1, 139, w, h - 138 - 72);
     if (settings != null) settings.Bounds = new Rectangle(1, 1, w, h);
+    if (fxPage != null) fxPage.Bounds = new Rectangle(1, 1, w, h);
   }
   public void ApplyTheme() {
     BackColor = OsUi.Line;
-    foreach (Control c in new Control[] { Head, sig, View, bottom, Head.Gear, Head.Min, Head.Expand, Head.Close, bRed, bYel, bGrn }) { c.BackColor = OsUi.Bg; c.Invalidate(); }
+    foreach (Control c in new Control[] { Head, sig, View, bottom, Head.Gear, Head.Fx, Head.Min, Head.Expand, Head.Close, bRed, bYel, bGrn }) { c.BackColor = OsUi.Bg; c.Invalidate(); }
     input.BackColor = OsUi.Box; input.ForeColor = OsUi.Ink; sendBtn.BackColor = OsUi.Box; sendBtn.Invalidate(); jokeBtn.BackColor = OsUi.Box; jokeBtn.Invalidate(); cryBtn.BackColor = OsUi.Box; cryBtn.Invalidate(); angryBtn.BackColor = OsUi.Box; angryBtn.Invalidate(); cringeBtn.BackColor = OsUi.Box; cringeBtn.Invalidate(); shotBtn.BackColor = OsUi.Box; shotBtn.Invalidate();
     settings.ApplyTheme();
+    fxPage.ApplyTheme();
     Invalidate(true);
   }
   void LayoutSignals() {
@@ -848,6 +863,42 @@ public class ChatForm : Form {
     }
     string note = input.Text.Trim(); input.Text = "";
     App.Send(note, kind);
+  }
+}
+
+public class FxView : Control {
+  ChatForm form;
+  IconBtn close;
+  RoundBtn[] btns = new RoundBtn[OsUi.FxNames.Length];
+  Font fTitle = new Font("Segoe UI Semibold", 14f);
+  Font fSub = new Font("Segoe UI", 9f);
+  public FxView(ChatForm f) {
+    SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+    form = f; BackColor = OsUi.Bg;
+    close = new IconBtn("close"); Controls.Add(close);
+    close.Click += delegate { Visible = false; form.FocusInput(); };
+    for (int i = 0; i < btns.Length; i++) {
+      RoundBtn b = new RoundBtn(OsUi.FxNames[i], OsUi.Purple, Color.White); b.Dot = OsUi.Purple; b.Font = new Font("Segoe UI", 10.5f); b.Tag = i;
+      b.Click += delegate(object o, EventArgs e) {
+        int k = (int)((Control)o).Tag;
+        form.App.Send(OsUi.FxNames[k], "fx"); form.App.PlayFx(OsUi.FxNames[k]);
+        Visible = false; form.FocusInput();
+      };
+      btns[i] = b; Controls.Add(b);
+    }
+  }
+  public void Open() { Visible = true; BringToFront(); Focus(); }
+  public void ApplyTheme() { BackColor = OsUi.Bg; close.BackColor = OsUi.Bg; foreach (RoundBtn b in btns) b.BackColor = OsUi.Bg; Invalidate(true); }
+  protected override void OnResize(EventArgs e) {
+    base.OnResize(e);
+    close.Bounds = new Rectangle(Width - 50, 16, 38, 38);
+    for (int i = 0; i < btns.Length; i++) btns[i].Bounds = new Rectangle(16, 84 + i * 54, Width - 32, 44);
+  }
+  protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); if (e.Button == MouseButtons.Left && e.Y < 70) OsNative.Drag(form); }
+  protected override void OnPaint(PaintEventArgs e) {
+    Graphics g = e.Graphics; g.Clear(BackColor);
+    TextRenderer.DrawText(g, "Sound effects", fTitle, new Point(16, 10), OsUi.Ink);
+    TextRenderer.DrawText(g, "Click one: it plays here and on your colleague's PC", fSub, new Point(18, 41), OsUi.Mute);
   }
 }
 
@@ -1541,7 +1592,7 @@ public class OsApp : ApplicationContext {
   string SoundDir() { return Path.Combine(Path.Combine(cfgDir, "sounds"), SoundsVer); }
   public void FetchSounds() {
     ThreadPool.QueueUserWorkItem(delegate {
-      foreach (string k in new string[] { "red", "yellow", "green", "msg", "joke", "cry", "angry", "cringe" }) {
+      foreach (string k in new string[] { "red", "yellow", "green", "msg", "joke", "cry", "angry", "cringe", "fx1", "fx2", "fx3", "fx4", "fx5" }) {
         try {
           string f = Path.Combine(SoundDir(), k + ".wav");
           if (File.Exists(f) && new FileInfo(f).Length > 1000) continue;
@@ -1733,6 +1784,7 @@ public class OsApp : ApplicationContext {
   public void PlayCry() { Duck(); if (VoiceOn) PlayFile("cry"); }
   public void PlayAngry() { Duck(); if (VoiceOn) PlayFile("angry"); }
   public void PlayCringe() { Duck(); if (VoiceOn) PlayFile("cringe"); }
+  public void PlayFx(string name) { int i = OsUi.FxIndex(name); if (i < 0) return; Duck(); if (VoiceOn) PlayFile(OsUi.FxKeys[i]); }
   void StartAlert(string kind, string from, string text) { StartAlert(kind, from, text, true); }
   void StartAlert(string kind, string from, string text, bool speak) {
     if (kind != "music") Duck();
@@ -2012,9 +2064,10 @@ public class OsApp : ApplicationContext {
       if (m.Type == "cry") PlayCry();
       if (m.Type == "angry") PlayAngry();
       if (m.Type == "cringe") PlayCringe();
+      if (m.Type == "fx") PlayFx(m.Text);
       if (m.Type == "music") { MusicOffer = m.Name; offerSeen = DateTime.Now; if (Strip != null) Strip.Follow(); StartAlert("music", m.Name, "", false); litText["music"] = m.Name + " is sharing music - click to listen"; Pill.Invalidate(); return; }
       if (OsUi.IsSignal(m.Type)) StartAlert(m.Type, m.Name, m.Text);
-      else if (!ChatActive()) { Unread++; StartAlert("msg", m.Name, m.Text, !OsUi.IsPic(m.Type)); }
+      else if (!ChatActive()) { Unread++; StartAlert("msg", m.Name, m.Text, !OsUi.IsPic(m.Type) && m.Type != "fx"); }
       Pill.Invalidate();
     }
   }
