@@ -3,7 +3,7 @@
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing, Microsoft.VisualBasic
 try {
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-$global:appVersion = '2026-11-30.2'
+$global:appVersion = '2026-11-30.3'
 
 function Get-VerNum([string]$v) { try { $q = $v.Trim().Split('.'); return ([int64]($q[0].Replace('-', '')) * 1000 + [int64]$q[1]) } catch { return [int64]0 } }
 function Get-TextVer([string]$t) { if ($t -match "appVersion = '([^']+)'") { return $matches[1] } else { return '' } }
@@ -290,6 +290,19 @@ public static class OsUi {
   // sound effects page: each effect has its own button; the sound file is sounds/fx<n>.wav
   public static string[] FxNames = new string[] { "B9afiya lhal", "W lkhdma lkhdma", "Jatou zmirld", "Faaah", "L3n amoun likom" };
   public static string[] FxKeys = new string[] { "fx1", "fx2", "fx3", "fx4", "fx5" };
+  // links in a message (http://, https://, www.) - shown blue and underlined, click opens them
+  public static List<string> Links(string t) {
+    List<string> r = new List<string>();
+    if (string.IsNullOrEmpty(t)) return r;
+    foreach (System.Text.RegularExpressions.Match mt in System.Text.RegularExpressions.Regex.Matches(t, @"(https?://|www\.)[^\s<>""]+", System.Text.RegularExpressions.RegexOptions.IgnoreCase)) {
+      string u = mt.Value.TrimEnd('.', ',', ';', ':', '!', '?', ')', ']', '}', '\'');
+      if (u.Length < 5) continue;
+      if (u.StartsWith("www.", StringComparison.OrdinalIgnoreCase)) u = "http://" + u;
+      if (!r.Contains(u)) r.Add(u);
+    }
+    return r;
+  }
+  public static void OpenLink(string u) { try { System.Diagnostics.Process.Start(u); } catch { } }
   public static int FxIndex(string name) { for (int i = 0; i < FxNames.Length; i++) if (FxNames[i] == name) return i; return -1; }
   static Image cringe;
   // the cringe picture, shown above the "cringe" message
@@ -494,6 +507,9 @@ public class ChatView : Control {
   }
   Font fSerif = new Font("Georgia", 11f);
   Font MsgFont(OsMsg m) { return m.Mine ? fBody : fSerif; }
+  Font fBodyU = new Font("Segoe UI", 10.5f, FontStyle.Underline);
+  Font fSerifU = new Font("Georgia", 11f, FontStyle.Underline);
+  List<KeyValuePair<Rectangle, OsMsg>> linkRects = new List<KeyValuePair<Rectangle, OsMsg>>();
   int MaxFor(OsMsg m) { return m.Mine ? MaxBubble() : Math.Max(120, Width - 20); }
   Size BubbleSize(OsMsg m) {
     Size s = TextRenderer.MeasureText(m.Text == "" ? " " : m.Text, MsgFont(m), new Size(MaxFor(m) - 28, int.MaxValue), WrapFlags);
@@ -523,10 +539,26 @@ public class ChatView : Control {
     bool over = false;
     foreach (KeyValuePair<Rectangle, OsMsg> kv in shotRects) if (kv.Key.Contains(e.Location)) over = true;
     foreach (KeyValuePair<Rectangle, OsMsg> kv in chipRects) if (kv.Key.Contains(e.Location)) over = true;
+    foreach (KeyValuePair<Rectangle, OsMsg> kv in linkRects) if (kv.Key.Contains(e.Location)) over = true;
     Cursor = over ? Cursors.Hand : Cursors.Default;
   }
   protected override void OnMouseClick(MouseEventArgs e) {
     base.OnMouseClick(e);
+    foreach (KeyValuePair<Rectangle, OsMsg> kv in linkRects) {
+      if (!kv.Key.Contains(e.Location)) continue;
+      List<string> links = OsUi.Links(kv.Value.Text);
+      if (links.Count == 0) return;
+      if (e.Button == MouseButtons.Left && links.Count == 1) { OsUi.OpenLink(links[0]); return; }
+      ContextMenuStrip cm = new ContextMenuStrip(); cm.Font = new Font("Segoe UI", 10f);
+      foreach (string u in links) {
+        string link = u, shown = u.Length > 50 ? u.Substring(0, 47) + "..." : u;
+        cm.Items.Add("Open " + shown, null, delegate { OsUi.OpenLink(link); });
+        cm.Items.Add("Copy link", null, delegate { try { Clipboard.SetText(link); } catch { } });
+      }
+      cm.Items.Add("Copy message", null, delegate { try { Clipboard.SetText(kv.Value.Text); } catch { } });
+      cm.Show(this, e.Location);
+      return;
+    }
     foreach (KeyValuePair<Rectangle, OsMsg> kv in chipRects) {
       if (kv.Key.Contains(e.Location) && App != null) { App.OpenViewer(kv.Value.Name); return; }
     }
@@ -575,7 +607,7 @@ public class ChatView : Control {
       return;
     }
     int lastSeenMine = LastSeenIndex();
-    shotRects.Clear(); chipRects.Clear();
+    shotRects.Clear(); chipRects.Clear(); linkRects.Clear();
     int y = 14 - scroll;
     for (int i = 0; i < Items.Count; i++) {
       OsMsg m = Items[i];
@@ -627,7 +659,10 @@ public class ChatView : Control {
         Rectangle r = new Rectangle(x, y, bs.Width, bs.Height);
         Color fill = m.Mine ? OsUi.Bubble : BackColor;
         if (m.Mine) { using (GraphicsPath p = OsUi.Round(r, Math.Min(16, bs.Height / 2f))) using (SolidBrush b = new SolidBrush(fill)) g.FillPath(b, p); }
-        TextRenderer.DrawText(g, m.Text, MsgFont(m), new Rectangle(x + 14, y + 9, bs.Width - 28, bs.Height - 18), OsUi.Ink, fill, WrapFlags);
+        bool hasLink = OsUi.Links(m.Text).Count > 0;
+        Font mf = hasLink ? (m.Mine ? fBodyU : fSerifU) : MsgFont(m);
+        TextRenderer.DrawText(g, m.Text, mf, new Rectangle(x + 14, y + 9, bs.Width - 28, bs.Height - 18), hasLink ? OsUi.Blue : OsUi.Ink, fill, WrapFlags);
+        if (hasLink) linkRects.Add(new KeyValuePair<Rectangle, OsMsg>(r, m));
         TextRenderer.DrawText(g, meta, fMeta, new Rectangle(m.Mine ? 0 : x + 6, y + bs.Height + 4, m.Mine ? Width - 20 : Width, 16), OsUi.Mute, m.Mine ? TextFormatFlags.Right : TextFormatFlags.Left);
         y = y0;
       }
