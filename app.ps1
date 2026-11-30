@@ -3,7 +3,7 @@
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing, Microsoft.VisualBasic
 try {
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-$global:appVersion = '2026-11-30.5'
+$global:appVersion = '2026-11-30.6'
 
 function Get-VerNum([string]$v) { try { $q = $v.Trim().Split('.'); return ([int64]($q[0].Replace('-', '')) * 1000 + [int64]$q[1]) } catch { return [int64]0 } }
 function Get-TextVer([string]$t) { if ($t -match "appVersion = '([^']+)'") { return $matches[1] } else { return '' } }
@@ -395,6 +395,7 @@ public class RoundBtn : Control {
 public class IconBtn : Control {
   public string Kind;
   public bool Outline;
+  public bool Hot;
   bool hover;
   public IconBtn(string kind) {
     SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
@@ -420,7 +421,7 @@ public class IconBtn : Control {
     if (hover) { using (GraphicsPath p = OsUi.Round(r, 8)) using (SolidBrush b = new SolidBrush(OsUi.Hover())) g.FillPath(b, p); }
     if (Outline) { using (GraphicsPath p = OsUi.Round(r, 8)) using (Pen pn = new Pen(OsUi.Blue, 1)) g.DrawPath(pn, p); }
     float cx = Width / 2f, cy = Height / 2f;
-    Color col = (Kind == "screen" || Kind == "gear" || Kind == "fx" || Kind == "min" || Kind == "expand" || Kind == "close") ? OsUi.Mute : OsUi.Ink;
+    Color col = Kind == "stop" ? (Hot ? OsUi.Red : OsUi.Mute) : (Kind == "screen" || Kind == "gear" || Kind == "fx" || Kind == "min" || Kind == "expand" || Kind == "close") ? OsUi.Mute : OsUi.Ink;
     using (Pen pen = new Pen(col, 1.8f)) {
       pen.StartCap = LineCap.Round; pen.EndCap = LineCap.Round; pen.LineJoin = LineJoin.Round;
       if (Kind == "close") {
@@ -449,6 +450,10 @@ public class IconBtn : Control {
           g.DrawArc(jp, cx - 5.5f, cy - 5, 4, 3, 200, 140); g.DrawArc(jp, cx + 1.5f, cy - 5, 4, 3, 200, 140);
         }
         using (SolidBrush tb = new SolidBrush(Color.FromArgb(79, 195, 247))) { g.FillEllipse(tb, cx - 5.5f, cy - 1.5f, 2.6f, 4.5f); g.FillEllipse(tb, cx + 3f, cy - 1.5f, 2.6f, 4.5f); }
+      } else if (Kind == "stop") {
+        g.DrawPolygon(pen, new PointF[] { new PointF(cx - 9, cy - 3), new PointF(cx - 5, cy - 3), new PointF(cx, cy - 7), new PointF(cx, cy + 7), new PointF(cx - 5, cy + 3), new PointF(cx - 9, cy + 3) });
+        g.DrawLine(pen, cx + 3, cy - 3.5f, cx + 9, cy + 3.5f);
+        g.DrawLine(pen, cx + 9, cy - 3.5f, cx + 3, cy + 3.5f);
       } else if (Kind == "fx") {
         g.DrawPolygon(pen, new PointF[] { new PointF(cx - 8, cy - 3), new PointF(cx - 4, cy - 3), new PointF(cx + 1, cy - 7), new PointF(cx + 1, cy + 7), new PointF(cx - 4, cy + 3), new PointF(cx - 8, cy + 3) });
         g.DrawArc(pen, cx - 1, cy - 4, 8, 8, -50, 100);
@@ -704,13 +709,13 @@ public class ConfirmForm : Form {
 
 public class Header : Control {
   ChatForm form;
-  public IconBtn Expand, Close, Min, Gear, Fx;
+  public IconBtn Expand, Close, Min, Gear, Fx, Stop;
   Font fTitle = new Font("Segoe UI Semibold", 14f);
   Font fSub = new Font("Segoe UI", 9f);
   public Header(ChatForm f) {
     SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
     form = f; BackColor = OsUi.Bg;
-    Gear = new IconBtn("gear"); Min = new IconBtn("min"); Expand = new IconBtn("expand"); Close = new IconBtn("close"); Fx = new IconBtn("fx"); Controls.Add(Fx);
+    Gear = new IconBtn("gear"); Min = new IconBtn("min"); Expand = new IconBtn("expand"); Close = new IconBtn("close"); Fx = new IconBtn("fx"); Controls.Add(Fx); Stop = new IconBtn("stop"); Controls.Add(Stop);
     Controls.Add(Gear); Controls.Add(Min); Controls.Add(Expand); Controls.Add(Close);
   }
   protected override void OnResize(EventArgs e) {
@@ -720,6 +725,7 @@ public class Header : Control {
     Min.Bounds = new Rectangle(Width - 138, 16, 38, 38);
     Gear.Bounds = new Rectangle(Width - 182, 16, 38, 38);
     Fx.Bounds = new Rectangle(Width - 226, 16, 38, 38);
+    Stop.Bounds = new Rectangle(Width - 270, 16, 38, 38);
   }
   protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); if (e.Button == MouseButtons.Left) OsNative.Drag(form); }
   protected override void OnPaint(PaintEventArgs e) {
@@ -728,7 +734,7 @@ public class Header : Control {
     TextRenderer.DrawText(g, "Messages", fTitle, new Point(16, 10), OsUi.Ink);
     bool on = form.App.AnyConnected();
     using (SolidBrush b = new SolidBrush(on ? OsUi.Green : OsUi.Mute)) g.FillEllipse(b, 19, 45, 8, 8);
-    TextRenderer.DrawText(g, form.App.StatusText(), fSub, new Point(32, 41), OsUi.Mute);
+    TextRenderer.DrawText(g, form.App.StatusText(), fSub, new Rectangle(32, 41, Math.Max(40, Width - 270 - 36), 18), OsUi.Mute, TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
     using (Pen p = new Pen(OsUi.Line)) g.DrawLine(p, 0, Height - 1, Width, Height - 1);
   }
 }
@@ -810,6 +816,11 @@ public class ChatForm : Form {
     fxPage = new FxView(this); fxPage.Visible = false;
     Controls.Add(fxPage);
     Head.Fx.Click += delegate { fxPage.Open(); };
+    Head.Stop.Click += delegate { App.StopSounds(); };
+    // the stop button turns red while a sound is playing
+    System.Windows.Forms.Timer stopTimer = new System.Windows.Forms.Timer(); stopTimer.Interval = 300;
+    stopTimer.Tick += delegate { bool on = App.SoundPlaying(); if (Head.Stop.Hot != on) { Head.Stop.Hot = on; Head.Stop.Invalidate(); } };
+    stopTimer.Start();
     DoLayout(); LayoutSignals(); LayoutBottom();
   }
   protected override CreateParams CreateParams {
@@ -841,7 +852,7 @@ public class ChatForm : Form {
   }
   public void ApplyTheme() {
     BackColor = OsUi.Line;
-    foreach (Control c in new Control[] { Head, sig, View, bottom, Head.Gear, Head.Fx, Head.Min, Head.Expand, Head.Close, bRed, bYel, bGrn }) { c.BackColor = OsUi.Bg; c.Invalidate(); }
+    foreach (Control c in new Control[] { Head, sig, View, bottom, Head.Gear, Head.Fx, Head.Stop, Head.Min, Head.Expand, Head.Close, bRed, bYel, bGrn }) { c.BackColor = OsUi.Bg; c.Invalidate(); }
     input.BackColor = OsUi.Box; input.ForeColor = OsUi.Ink; sendBtn.BackColor = OsUi.Box; sendBtn.Invalidate(); jokeBtn.BackColor = OsUi.Box; jokeBtn.Invalidate(); cryBtn.BackColor = OsUi.Box; cryBtn.Invalidate(); angryBtn.BackColor = OsUi.Box; angryBtn.Invalidate(); cringeBtn.BackColor = OsUi.Box; cringeBtn.Invalidate(); shotBtn.BackColor = OsUi.Box; shotBtn.Invalidate();
     settings.ApplyTheme();
     fxPage.ApplyTheme();
@@ -1692,12 +1703,41 @@ public class OsApp : ApplicationContext {
     });
   }
   System.Media.SoundPlayer player;
+  DateTime wavUntil = DateTime.MinValue;
+  bool mp3On;
+  // true while a sound effect is playing (used to light the stop button)
+  public bool SoundPlaying() {
+    if (DateTime.Now < wavUntil) return true;
+    if (!mp3On) return false;
+    try {
+      StringBuilder sb = new StringBuilder(64);
+      OsNative.mciSendString("status osfx mode", sb, 64, IntPtr.Zero);
+      if (sb.ToString() == "playing") return true;
+    } catch { }
+    mp3On = false; return false;
+  }
+  // stops every sound now (mine or the one my colleague sent)
+  public void StopSounds() {
+    try { if (player != null) player.Stop(); } catch { }
+    wavUntil = DateTime.MinValue;
+    try { OsNative.mciSendString("stop osfx", null, 0, IntPtr.Zero); OsNative.mciSendString("close osfx", null, 0, IntPtr.Zero); } catch { }
+    mp3On = false;
+    try { if (synth != null) synth.SpeakAsyncCancelAll(); } catch { }
+  }
+  static double WavSeconds(string f) {
+    try {
+      byte[] h = new byte[44];
+      using (FileStream fs = File.OpenRead(f)) { fs.Read(h, 0, 44); int rate = BitConverter.ToInt32(h, 28); if (rate > 0) return (fs.Length - 44) / (double)rate; }
+    } catch { }
+    return 3;
+  }
   bool PlayFile(string kind) {
     string f = Path.Combine(SoundDir(), kind + ".wav");
     if (!File.Exists(f)) return false;
     try {
       if (player != null) { player.Stop(); player.Dispose(); }
       player = new System.Media.SoundPlayer(f); player.Load(); player.Play();
+      wavUntil = DateTime.Now.AddSeconds(WavSeconds(f));
       return true;
     } catch { return false; }
   }
@@ -1959,7 +1999,7 @@ public class OsApp : ApplicationContext {
   void PlayMp3(string f) {
     try {
       OsNative.mciSendString("close osfx", null, 0, IntPtr.Zero);
-      if (OsNative.mciSendString("open \"" + f + "\" type mpegvideo alias osfx", null, 0, IntPtr.Zero) == 0) OsNative.mciSendString("play osfx", null, 0, IntPtr.Zero);
+      if (OsNative.mciSendString("open \"" + f + "\" type mpegvideo alias osfx", null, 0, IntPtr.Zero) == 0) { OsNative.mciSendString("play osfx", null, 0, IntPtr.Zero); mp3On = true; }
     } catch { }
   }
   public void PlayFx(string name) { int i = OsUi.FxIndex(name); if (i < 0) return; Duck(); if (VoiceOn) PlayFile(OsUi.FxKeys[i]); }
