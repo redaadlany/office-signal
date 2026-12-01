@@ -3,7 +3,7 @@
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing, Microsoft.VisualBasic
 try {
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-$global:appVersion = '2026-11-30.7'
+$global:appVersion = '2026-12-01.1'
 
 function Get-VerNum([string]$v) { try { $q = $v.Trim().Split('.'); return ([int64]($q[0].Replace('-', '')) * 1000 + [int64]$q[1]) } catch { return [int64]0 } }
 function Get-TextVer([string]$t) { if ($t -match "appVersion = '([^']+)'") { return $matches[1] } else { return '' } }
@@ -285,8 +285,16 @@ public static class OsUi {
   public const string JokeText = "nta 9090lian";
   public const string CryText = "ti gha b3di mni hal3ar";
   public const string AngryText = "rani m9ele9!";
-  public static bool IsPic(string t) { return t == "joke" || t == "cry" || t == "angry" || t == "cringe"; }
+  public static bool IsPic(string t) { return t == "joke" || t == "cry" || t == "angry" || t == "cringe" || t == "heart"; }
   public const string CringeText = "WA LHERGAWI";
+  public const string HeartText = "\u2764";
+  static Image heart;
+  // the red heart, shown above the "heart" message
+  public static Image HeartImage() {
+    if (heart == null) { try { heart = Image.FromStream(new MemoryStream(Convert.FromBase64String(HeartB64))); } catch { } }
+    return heart;
+  }
+  public const string HeartB64 = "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";
   // sound effects page: each effect has its own button; the sound file is sounds/fx<n>.wav
   public static string[] FxNames = new string[] { "B9afiya lhal", "W lkhdma lkhdma", "Jatou zmirld", "Faaah", "L3n amoun likom" };
   public static string[] FxKeys = new string[] { "fx1", "fx2", "fx3", "fx4", "fx5" };
@@ -458,6 +466,15 @@ public class IconBtn : Control {
         g.DrawPolygon(pen, new PointF[] { new PointF(cx - 8, cy - 3), new PointF(cx - 4, cy - 3), new PointF(cx + 1, cy - 7), new PointF(cx + 1, cy + 7), new PointF(cx - 4, cy + 3), new PointF(cx - 8, cy + 3) });
         g.DrawArc(pen, cx - 1, cy - 4, 8, 8, -50, 100);
         g.DrawArc(pen, cx - 3, cy - 7.5f, 14, 15, -50, 100);
+      } else if (Kind == "heart") {
+        using (GraphicsPath hp = new GraphicsPath()) {
+          hp.AddBezier(cx, cy + 7, cx - 3, cy + 4, cx - 9, cy, cx - 9, cy - 3);
+          hp.AddBezier(cx - 9, cy - 3, cx - 9, cy - 8, cx - 2, cy - 9, cx, cy - 4);
+          hp.AddBezier(cx, cy - 4, cx + 2, cy - 9, cx + 9, cy - 8, cx + 9, cy - 3);
+          hp.AddBezier(cx + 9, cy - 3, cx + 9, cy, cx + 3, cy + 4, cx, cy + 7);
+          hp.CloseFigure();
+          using (SolidBrush hb = new SolidBrush(Color.FromArgb(232, 40, 72))) g.FillPath(hb, hp);
+        }
       } else if (Kind == "cringe") {
         using (Pen jp = new Pen(OsUi.Yellow, 1.8f)) {
           g.DrawEllipse(jp, cx - 8, cy - 8, 16, 16);
@@ -530,7 +547,7 @@ public class ChatView : Control {
     return idx;
   }
   Size JokeSize() { return JokeSize("joke"); }
-  static Image PicFor(string type) { return type == "cry" ? OsUi.CryImage() : type == "angry" ? OsUi.AngryImage() : type == "cringe" ? OsUi.CringeImage() : OsUi.JokeImage(); }
+  static Image PicFor(string type) { return type == "cry" ? OsUi.CryImage() : type == "angry" ? OsUi.AngryImage() : type == "cringe" ? OsUi.CringeImage() : type == "heart" ? OsUi.HeartImage() : OsUi.JokeImage(); }
   Size JokeSize(string type) {
     Image im = PicFor(type);
     if (im == null) return new Size(0, 0);
@@ -746,7 +763,7 @@ public class ChatForm : Form {
   Panel sig, bottom;
   RoundBtn bRed, bYel, bGrn;
   TextBox input;
-  IconBtn sendBtn, jokeBtn, shotBtn, cryBtn, angryBtn, cringeBtn;
+  IconBtn sendBtn, jokeBtn, shotBtn, cryBtn, angryBtn, cringeBtn, heartBtn;
   public bool Quitting;
   bool wide;
   SettingsView settings;
@@ -787,6 +804,8 @@ public class ChatForm : Form {
     angryBtn.Click += delegate { App.Send(OsUi.AngryText, "angry"); App.PlayAngry(); FocusInput(); };
     cringeBtn = new IconBtn("cringe"); cringeBtn.BackColor = OsUi.Box; bottom.Controls.Add(cringeBtn);
     cringeBtn.Click += delegate { App.Send(OsUi.CringeText, "cringe"); App.PlayCringe(); FocusInput(); };
+    heartBtn = new IconBtn("heart"); heartBtn.BackColor = OsUi.Box; bottom.Controls.Add(heartBtn);
+    heartBtn.Click += delegate { App.Send(OsUi.HeartText, "heart"); App.PlayHeart(); FocusInput(); };
     shotBtn = new IconBtn("screen"); shotBtn.BackColor = OsUi.Box;
     bottom.Controls.Add(input); bottom.Controls.Add(sendBtn); bottom.Controls.Add(jokeBtn); bottom.Controls.Add(shotBtn);
     shotBtn.Click += delegate {
@@ -853,7 +872,7 @@ public class ChatForm : Form {
   public void ApplyTheme() {
     BackColor = OsUi.Line;
     foreach (Control c in new Control[] { Head, sig, View, bottom, Head.Gear, Head.Fx, Head.Stop, Head.Min, Head.Expand, Head.Close, bRed, bYel, bGrn }) { c.BackColor = OsUi.Bg; c.Invalidate(); }
-    input.BackColor = OsUi.Box; input.ForeColor = OsUi.Ink; sendBtn.BackColor = OsUi.Box; sendBtn.Invalidate(); jokeBtn.BackColor = OsUi.Box; jokeBtn.Invalidate(); cryBtn.BackColor = OsUi.Box; cryBtn.Invalidate(); angryBtn.BackColor = OsUi.Box; angryBtn.Invalidate(); cringeBtn.BackColor = OsUi.Box; cringeBtn.Invalidate(); shotBtn.BackColor = OsUi.Box; shotBtn.Invalidate();
+    input.BackColor = OsUi.Box; input.ForeColor = OsUi.Ink; sendBtn.BackColor = OsUi.Box; sendBtn.Invalidate(); jokeBtn.BackColor = OsUi.Box; jokeBtn.Invalidate(); cryBtn.BackColor = OsUi.Box; cryBtn.Invalidate(); angryBtn.BackColor = OsUi.Box; angryBtn.Invalidate(); cringeBtn.BackColor = OsUi.Box; cringeBtn.Invalidate(); heartBtn.BackColor = OsUi.Box; heartBtn.Invalidate(); shotBtn.BackColor = OsUi.Box; shotBtn.Invalidate();
     settings.ApplyTheme();
     fxPage.ApplyTheme();
     Invalidate(true);
@@ -866,12 +885,14 @@ public class ChatForm : Form {
   }
   void LayoutBottom() {
     int boxW = bottom.Width - 24;
-    input.Bounds = new Rectangle(28, 12 + (48 - input.PreferredHeight) / 2, boxW - 16 - 244, input.PreferredHeight);
-    shotBtn.Bounds = new Rectangle(12 + boxW - 244, 18, 36, 36);
-    cringeBtn.Bounds = new Rectangle(12 + boxW - 204, 18, 36, 36);
-    angryBtn.Bounds = new Rectangle(12 + boxW - 164, 18, 36, 36);
-    cryBtn.Bounds = new Rectangle(12 + boxW - 124, 18, 36, 36);
-    jokeBtn.Bounds = new Rectangle(12 + boxW - 84, 18, 36, 36);
+    // compact row: 6 small buttons + send
+    input.Bounds = new Rectangle(28, 12 + (48 - input.PreferredHeight) / 2, boxW - 16 - 260, input.PreferredHeight);
+    shotBtn.Bounds = new Rectangle(12 + boxW - 260, 19, 34, 34);
+    heartBtn.Bounds = new Rectangle(12 + boxW - 224, 19, 34, 34);
+    cringeBtn.Bounds = new Rectangle(12 + boxW - 188, 19, 34, 34);
+    angryBtn.Bounds = new Rectangle(12 + boxW - 152, 19, 34, 34);
+    cryBtn.Bounds = new Rectangle(12 + boxW - 116, 19, 34, 34);
+    jokeBtn.Bounds = new Rectangle(12 + boxW - 80, 19, 34, 34);
     sendBtn.Bounds = new Rectangle(12 + boxW - 44, 18, 36, 36);
   }
   public void Place() {
@@ -1684,7 +1705,7 @@ public class OsApp : ApplicationContext {
   string SoundDir() { return Path.Combine(Path.Combine(cfgDir, "sounds"), SoundsVer); }
   public void FetchSounds() {
     ThreadPool.QueueUserWorkItem(delegate {
-      foreach (string k in new string[] { "red", "yellow", "green", "msg", "joke", "cry", "angry", "cringe", "fx1", "fx2", "fx3", "fx4", "fx5" }) {
+      foreach (string k in new string[] { "red", "yellow", "green", "msg", "joke", "cry", "angry", "cringe", "heart", "fx1", "fx2", "fx3", "fx4", "fx5" }) {
         try {
           string f = Path.Combine(SoundDir(), k + ".wav");
           if (File.Exists(f) && new FileInfo(f).Length > 1000) continue;
@@ -1905,6 +1926,7 @@ public class OsApp : ApplicationContext {
   public void PlayCry() { Duck(); if (VoiceOn) PlayFile("cry"); }
   public void PlayAngry() { Duck(); if (VoiceOn) PlayFile("angry"); }
   public void PlayCringe() { Duck(); if (VoiceOn) PlayFile("cringe"); }
+  public void PlayHeart() { Duck(); if (VoiceOn) PlayFile("heart"); }
   // ---- sounds from myinstants.com (Morocco page), loaded on the PC and cached ----
   public List<string[]> WebFx = new List<string[]>();
   // sounds hidden from the Sound effects page (saved on this PC in fxhidden.txt)
@@ -2275,6 +2297,7 @@ public class OsApp : ApplicationContext {
       if (m.Type == "cry") PlayCry();
       if (m.Type == "angry") PlayAngry();
       if (m.Type == "cringe") PlayCringe();
+      if (m.Type == "heart") PlayHeart();
       if (m.Type == "fx") { if (m.Url != "") PlayWebFx(m.Url); else PlayFx(m.Text); }
       if (m.Type == "music") { MusicOffer = m.Name; offerSeen = DateTime.Now; if (Strip != null) Strip.Follow(); StartAlert("music", m.Name, "", false); litText["music"] = m.Name + " is sharing music - click to listen"; Pill.Invalidate(); return; }
       if (OsUi.IsSignal(m.Type)) StartAlert(m.Type, m.Name, m.Text);
