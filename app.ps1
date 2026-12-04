@@ -3,7 +3,7 @@
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing, Microsoft.VisualBasic
 try {
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-$global:appVersion = '2026-12-04.2'
+$global:appVersion = '2026-12-04.3'
 
 function Get-VerNum([string]$v) { try { $q = $v.Trim().Split('.'); return ([int64]($q[0].Replace('-', '')) * 1000 + [int64]$q[1]) } catch { return [int64]0 } }
 function Get-TextVer([string]$t) { if ($t -match "appVersion = '([^']+)'") { return $matches[1] } else { return '' } }
@@ -1158,7 +1158,11 @@ public class GifView : Control {
         // only forget the key when GIPHY itself says the key is wrong
         if (code == 401 || (code == 403 && (bl.Contains("api key") || bl.Contains("api_key") || bl.Contains("invalid")))) badKey = true;
         else if (code == 429) err = "Too many searches this hour. Try again later.";
-        else if (code != 0) err = "GIPHY error " + code + ". Try again in a minute.";
+        else if (code != 0) {
+          string why = System.Text.RegularExpressions.Regex.Replace(body, "\\s+", " ").Trim();
+          if (why.Length > 160) why = why.Substring(0, 160);
+          err = "GIPHY error " + code + (why != "" ? "\n" + why : "") + "\nKey: " + (key.Length > 8 ? key.Substring(0, 8) + "..." : key);
+        }
         else err = "Couldn't load GIFs. Check the internet.";
       } catch { err = "Couldn't load GIFs."; }
       try {
