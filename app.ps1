@@ -3,7 +3,7 @@
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing, Microsoft.VisualBasic
 try {
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-$global:appVersion = '2026-12-04.1'
+$global:appVersion = '2026-12-04.2'
 
 function Get-VerNum([string]$v) { try { $q = $v.Trim().Split('.'); return ([int64]($q[0].Replace('-', '')) * 1000 + [int64]$q[1]) } catch { return [int64]0 } }
 function Get-TextVer([string]$t) { if ($t -match "appVersion = '([^']+)'") { return $matches[1] } else { return '' } }
@@ -1133,7 +1133,12 @@ public class GifView : Control {
       List<string[]> res = new List<string[]>(); string err = null; bool badKey = false;
       try {
         string json;
-        using (WebClient wc = new WebClient()) { wc.Encoding = Encoding.UTF8; json = wc.DownloadString(url); }
+        using (WebClient wc = new WebClient()) {
+          wc.Encoding = Encoding.UTF8;
+          wc.Headers[HttpRequestHeader.UserAgent] = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36";
+          wc.Headers[HttpRequestHeader.Accept] = "application/json";
+          json = wc.DownloadString(url);
+        }
         Dictionary<string, object> root = new JavaScriptSerializer().DeserializeObject(json) as Dictionary<string, object>;
         object data; object[] arr = null;
         if (root != null && root.TryGetValue("data", out data)) arr = data as object[];
@@ -1146,8 +1151,14 @@ public class GifView : Control {
         }
       } catch (WebException we) {
         HttpWebResponse hr = we.Response as HttpWebResponse;
-        if (hr != null && (hr.StatusCode == HttpStatusCode.Unauthorized || hr.StatusCode == HttpStatusCode.Forbidden)) badKey = true;
-        else if (hr != null && (int)hr.StatusCode == 429) err = "Too many searches this hour. Try again later.";
+        string body = "";
+        try { if (hr != null) using (StreamReader sr = new StreamReader(hr.GetResponseStream())) body = sr.ReadToEnd(); } catch { }
+        string bl = body.ToLowerInvariant();
+        int code = hr != null ? (int)hr.StatusCode : 0;
+        // only forget the key when GIPHY itself says the key is wrong
+        if (code == 401 || (code == 403 && (bl.Contains("api key") || bl.Contains("api_key") || bl.Contains("invalid")))) badKey = true;
+        else if (code == 429) err = "Too many searches this hour. Try again later.";
+        else if (code != 0) err = "GIPHY error " + code + ". Try again in a minute.";
         else err = "Couldn't load GIFs. Check the internet.";
       } catch { err = "Couldn't load GIFs."; }
       try {
