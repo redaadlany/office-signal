@@ -3,7 +3,7 @@
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing, Microsoft.VisualBasic
 try {
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-$global:appVersion = '2026-12-04.3'
+$global:appVersion = '2026-12-04.4'
 
 function Get-VerNum([string]$v) { try { $q = $v.Trim().Split('.'); return ([int64]($q[0].Replace('-', '')) * 1000 + [int64]$q[1]) } catch { return [int64]0 } }
 function Get-TextVer([string]$t) { if ($t -match "appVersion = '([^']+)'") { return $matches[1] } else { return '' } }
@@ -1119,6 +1119,43 @@ public class GifView : Control {
     foreach (string k in path) { Dictionary<string, object> d = o as Dictionary<string, object>; if (d == null || !d.TryGetValue(k, out o)) return ""; }
     return o as string ?? "";
   }
+  static void ParseGifs(string json, List<string[]> res) {
+    Dictionary<string, object> root = new JavaScriptSerializer().DeserializeObject(json) as Dictionary<string, object>;
+    object data; object[] arr = null;
+    if (root != null && root.TryGetValue("data", out data)) arr = data as object[];
+    if (arr != null) foreach (object it in arr) {
+      string small = Str(it, "images", "fixed_width_small", "url");
+      string send = Str(it, "images", "fixed_width", "url");
+      if (small == "") small = send;
+      if (send == "") send = small;
+      if (send != "") res.Add(new string[] { small, send });
+    }
+  }
+  // when GIPHY refuses the app but not the browser: ask a hidden Chrome / Edge to open the link and read the answer
+  static string ChromeFetch(string url) {
+    string br = OsApp.FindBrowser(); if (br == null) return null;
+    string prof = Path.Combine(Path.GetTempPath(), "OfficeSignalGif");
+    System.Diagnostics.ProcessStartInfo psi = new System.Diagnostics.ProcessStartInfo(br,
+      "--headless=new --disable-gpu --no-first-run --no-default-browser-check --disable-extensions --user-data-dir=\"" + prof + "\" --dump-dom \"" + url + "\"");
+    psi.UseShellExecute = false; psi.RedirectStandardOutput = true; psi.RedirectStandardError = true; psi.CreateNoWindow = true;
+    psi.StandardOutputEncoding = Encoding.UTF8;
+    using (System.Diagnostics.Process p = System.Diagnostics.Process.Start(psi)) {
+      System.Threading.Tasks.Task<string> t = p.StandardOutput.ReadToEndAsync();
+      p.StandardError.ReadToEndAsync();
+      if (!t.Wait(25000)) { try { p.Kill(); } catch { } return null; }
+      try { p.WaitForExit(3000); } catch { }
+      string html = t.Result ?? "";
+      int a = html.IndexOf("<pre"); string inner = html;
+      if (a >= 0) { int b = html.IndexOf('>', a); int c = html.IndexOf("</pre>", b + 1); if (b > 0 && c > b) inner = html.Substring(b + 1, c - b - 1); }
+      inner = WebUtility.HtmlDecode(inner);
+      int s1 = inner.IndexOf('{'), s2 = inner.LastIndexOf('}');
+      if (s1 < 0 || s2 <= s1) return null;
+      return inner.Substring(s1, s2 - s1 + 1);
+    }
+  }
+  static bool TryChrome(string url, List<string[]> res) {
+    try { string j = ChromeFetch(url); if (j == null) return false; ParseGifs(j, res); return true; } catch { return false; }
+  }
   // asks GIPHY for trending (empty search) or for the search words
   void Load(string q) {
     string key = form.App.GiphyKey();
@@ -1139,16 +1176,7 @@ public class GifView : Control {
           wc.Headers[HttpRequestHeader.Accept] = "application/json";
           json = wc.DownloadString(url);
         }
-        Dictionary<string, object> root = new JavaScriptSerializer().DeserializeObject(json) as Dictionary<string, object>;
-        object data; object[] arr = null;
-        if (root != null && root.TryGetValue("data", out data)) arr = data as object[];
-        if (arr != null) foreach (object it in arr) {
-          string small = Str(it, "images", "fixed_width_small", "url");
-          string send = Str(it, "images", "fixed_width", "url");
-          if (small == "") small = send;
-          if (send == "") send = small;
-          if (send != "") res.Add(new string[] { small, send });
-        }
+        ParseGifs(json, res);
       } catch (WebException we) {
         HttpWebResponse hr = we.Response as HttpWebResponse;
         string body = "";
@@ -1157,6 +1185,7 @@ public class GifView : Control {
         int code = hr != null ? (int)hr.StatusCode : 0;
         // only forget the key when GIPHY itself says the key is wrong
         if (code == 401 || (code == 403 && (bl.Contains("api key") || bl.Contains("api_key") || bl.Contains("invalid")))) badKey = true;
+        else if (code == 403 && TryChrome(url, res)) { }
         else if (code == 429) err = "Too many searches this hour. Try again later.";
         else if (code != 0) {
           string why = System.Text.RegularExpressions.Regex.Replace(body, "\\s+", " ").Trim();
@@ -2053,7 +2082,7 @@ public class OsApp : ApplicationContext {
       using (WebClient wc = new WebClient()) { wc.Encoding = Encoding.UTF8; string h = wc.DownloadString("https://raw.githubusercontent.com/redaadlany/office-signal/main/music.html?t=" + DateTime.UtcNow.Ticks); if (h.Contains("Office Signal - Music")) File.WriteAllText(MusicPage(), h, new UTF8Encoding(false)); }
     } catch { }
   }
-  static string FindBrowser() {
+  public static string FindBrowser() {
     string[] c = {
       Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"Google\Chrome\Application\chrome.exe"),
       Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), @"Google\Chrome\Application\chrome.exe"),
