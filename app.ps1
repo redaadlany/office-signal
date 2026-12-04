@@ -3,7 +3,7 @@
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing, Microsoft.VisualBasic
 try {
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-$global:appVersion = '2026-12-02.1'
+$global:appVersion = '2026-12-04.1'
 
 function Get-VerNum([string]$v) { try { $q = $v.Trim().Split('.'); return ([int64]($q[0].Replace('-', '')) * 1000 + [int64]$q[1]) } catch { return [int64]0 } }
 function Get-TextVer([string]$t) { if ($t -match "appVersion = '([^']+)'") { return $matches[1] } else { return '' } }
@@ -288,6 +288,8 @@ public static class OsUi {
   public static bool IsPic(string t) { return t == "joke" || t == "cry" || t == "angry" || t == "cringe" || t == "heart"; }
   public const string CringeText = "WA LHERGAWI";
   public const string HeartText = "\u2764";
+  // put a shared GIPHY key here to skip asking on each PC
+  public static string GiphyKey = "";
   static Image heart;
   // the red heart, shown above the "heart" message
   public static Image HeartImage() {
@@ -466,6 +468,13 @@ public class IconBtn : Control {
         g.DrawPolygon(pen, new PointF[] { new PointF(cx - 8, cy - 3), new PointF(cx - 4, cy - 3), new PointF(cx + 1, cy - 7), new PointF(cx + 1, cy + 7), new PointF(cx - 4, cy + 3), new PointF(cx - 8, cy + 3) });
         g.DrawArc(pen, cx - 1, cy - 4, 8, 8, -50, 100);
         g.DrawArc(pen, cx - 3, cy - 7.5f, 14, 15, -50, 100);
+      } else if (Kind == "gif") {
+        RectangleF gr = new RectangleF(cx - 10, cy - 7, 20, 14);
+        using (GraphicsPath gp = OsUi.Round(gr, 3)) g.DrawPath(pen, gp);
+        using (Font gf = new Font("Segoe UI", 6.5f, FontStyle.Bold)) using (SolidBrush gb = new SolidBrush(col)) {
+          StringFormat sf = new StringFormat(); sf.Alignment = StringAlignment.Center; sf.LineAlignment = StringAlignment.Center;
+          g.DrawString("GIF", gf, gb, new RectangleF(cx - 10, cy - 7, 20, 14.5f), sf);
+        }
       } else if (Kind == "heart") {
         using (GraphicsPath hp = new GraphicsPath()) {
           hp.AddBezier(cx, cy + 7, cx - 3, cy + 4, cx - 9, cy, cx - 9, cy - 3);
@@ -518,7 +527,12 @@ public class ChatView : Control {
   public ChatView() {
     SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
     BackColor = OsUi.Bg;
+    // GIFs move: repaint when one of them has a new frame
+    gifTimer = new System.Windows.Forms.Timer(); gifTimer.Interval = 70;
+    gifTimer.Tick += delegate { if (GifDirty && Visible) { GifDirty = false; Invalidate(); } };
+    gifTimer.Start();
   }
+  public static void GifFrame(object o, EventArgs e) { GifDirty = true; }
   int MaxBubble() { return Math.Max(120, (int)(Width * 0.78)); }
   public OsApp App;
   List<KeyValuePair<Rectangle, OsMsg>> chipRects = new List<KeyValuePair<Rectangle, OsMsg>>();
@@ -556,16 +570,62 @@ public class ChatView : Control {
   }
   List<KeyValuePair<Rectangle, OsMsg>> shotRects = new List<KeyValuePair<Rectangle, OsMsg>>();
   Size ShotSize() { int w = Math.Min(240, MaxBubble()); return new Size(w, w * 9 / 16); }
+  Size GifSize() { int w = Math.Min(200, MaxBubble()); return new Size(w, 150); }
+  // selecting messages to copy them: click a message (Ctrl+click on a link), then "Copy"
+  List<string> selected = new List<string>();
+  List<KeyValuePair<Rectangle, OsMsg>> msgRects = new List<KeyValuePair<Rectangle, OsMsg>>();
+  Rectangle copyRect = Rectangle.Empty, clearRect = Rectangle.Empty;
+  System.Windows.Forms.Timer gifTimer;
+  public static volatile bool GifDirty;
+  static string SelKey(OsMsg m) { return string.IsNullOrEmpty(m.Key) ? m.Time + "|" + m.Name + "|" + m.Text + "|" + m.Url : m.Key; }
+  void ToggleSel(OsMsg m) { if (selected.Contains(SelKey(m))) selected.Remove(SelKey(m)); else selected.Add(SelKey(m)); Invalidate(); }
+  public bool HasSelection() { return selected.Count > 0; }
+  public void ClearSelection() { if (selected.Count > 0) { selected.Clear(); Invalidate(); } }
+  public void CopySelection() {
+    List<OsMsg> pick = new List<OsMsg>();
+    foreach (OsMsg m in Items) if (selected.Contains(SelKey(m))) pick.Add(m);
+    if (pick.Count == 0) return;
+    StringBuilder sb = new StringBuilder();
+    if (pick.Count == 1) sb.Append(MsgCopyText(pick[0]));
+    else foreach (OsMsg m in pick) { if (sb.Length > 0) sb.Append("\r\n"); sb.Append((m.Mine ? "Me" : m.Name) + ": " + MsgCopyText(m)); }
+    try { Clipboard.SetText(sb.ToString()); } catch { }
+    selected.Clear(); Invalidate();
+  }
+  static string MsgCopyText(OsMsg m) { return (m.Type == "gif" || m.Type == "shot") && m.Url != "" ? m.Url : m.Text; }
+  void CopyOne(OsMsg m) { try { string t = MsgCopyText(m); if (t != "") Clipboard.SetText(t); } catch { } }
+  protected override void OnKeyDown(KeyEventArgs e) {
+    base.OnKeyDown(e);
+    if (e.Control && e.KeyCode == Keys.C && selected.Count > 0) { CopySelection(); e.Handled = true; }
+  }
+  void MsgMenu(OsMsg m, Point at) {
+    ContextMenuStrip cm = new ContextMenuStrip(); cm.Font = new Font("Segoe UI", 10f);
+    cm.Items.Add(m.Type == "gif" ? "Copy GIF link" : "Copy message", null, delegate { CopyOne(m); });
+    cm.Items.Add(selected.Contains(SelKey(m)) ? "Unselect" : "Select", null, delegate { ToggleSel(m); });
+    if (selected.Count > 0) {
+      cm.Items.Add("Copy " + selected.Count + " selected", null, delegate { CopySelection(); });
+      cm.Items.Add("Clear selection", null, delegate { ClearSelection(); });
+    }
+    cm.Show(this, at);
+  }
   protected override void OnMouseMove(MouseEventArgs e) {
     base.OnMouseMove(e);
     bool over = false;
     foreach (KeyValuePair<Rectangle, OsMsg> kv in shotRects) if (kv.Key.Contains(e.Location)) over = true;
     foreach (KeyValuePair<Rectangle, OsMsg> kv in chipRects) if (kv.Key.Contains(e.Location)) over = true;
     foreach (KeyValuePair<Rectangle, OsMsg> kv in linkRects) if (kv.Key.Contains(e.Location)) over = true;
+    foreach (KeyValuePair<Rectangle, OsMsg> kv in msgRects) if (kv.Key.Contains(e.Location)) over = true;
+    if (copyRect.Contains(e.Location) || clearRect.Contains(e.Location)) over = true;
     Cursor = over ? Cursors.Hand : Cursors.Default;
   }
   protected override void OnMouseClick(MouseEventArgs e) {
     base.OnMouseClick(e);
+    Focus();
+    if (e.Button == MouseButtons.Left && copyRect.Contains(e.Location)) { CopySelection(); return; }
+    if (e.Button == MouseButtons.Left && clearRect.Contains(e.Location)) { ClearSelection(); return; }
+    // Ctrl+click always selects; a plain click selects while a selection is going on
+    if (e.Button == MouseButtons.Left && ((ModifierKeys & Keys.Control) != 0 || selected.Count > 0)) {
+      foreach (KeyValuePair<Rectangle, OsMsg> kv in msgRects) if (kv.Key.Contains(e.Location)) { ToggleSel(kv.Value); return; }
+    }
     foreach (KeyValuePair<Rectangle, OsMsg> kv in linkRects) {
       if (!kv.Key.Contains(e.Location)) continue;
       List<string> links = OsUi.Links(kv.Value.Text);
@@ -578,14 +638,20 @@ public class ChatView : Control {
         cm.Items.Add("Copy link", null, delegate { try { Clipboard.SetText(link); } catch { } });
       }
       cm.Items.Add("Copy message", null, delegate { try { Clipboard.SetText(kv.Value.Text); } catch { } });
+      OsMsg lm = kv.Value;
+      cm.Items.Add(selected.Contains(SelKey(lm)) ? "Unselect" : "Select", null, delegate { ToggleSel(lm); });
       cm.Show(this, e.Location);
       return;
+    }
+    if (e.Button == MouseButtons.Right) {
+      foreach (KeyValuePair<Rectangle, OsMsg> kv in msgRects) if (kv.Key.Contains(e.Location)) { MsgMenu(kv.Value, e.Location); return; }
     }
     foreach (KeyValuePair<Rectangle, OsMsg> kv in chipRects) {
       if (kv.Key.Contains(e.Location) && App != null) { App.OpenViewer(kv.Value.Name); return; }
     }
     foreach (KeyValuePair<Rectangle, OsMsg> kv in shotRects) {
-      if (kv.Key.Contains(e.Location) && kv.Value.Img != null) {
+      if (e.Button == MouseButtons.Left && kv.Key.Contains(e.Location) && kv.Value.Type == "gif") { OsUi.OpenLink(kv.Value.Url); return; }
+      if (e.Button == MouseButtons.Left && kv.Key.Contains(e.Location) && kv.Value.Img != null) {
         try {
           string p = Path.Combine(Path.GetTempPath(), "OfficeSignal-" + Math.Abs(kv.Value.Key.GetHashCode()).ToString() + ".jpg");
           kv.Value.Img.Save(p, System.Drawing.Imaging.ImageFormat.Jpeg);
@@ -594,8 +660,13 @@ public class ChatView : Control {
         return;
       }
     }
+    // plain click on a message selects it (to copy it)
+    if (e.Button == MouseButtons.Left) {
+      foreach (KeyValuePair<Rectangle, OsMsg> kv in msgRects) if (kv.Key.Contains(e.Location)) { ToggleSel(kv.Value); return; }
+    }
   }
   int ItemHeight(OsMsg m, bool vu) {
+    if (m.Type == "gif") return GifSize().Height + 4 + 16 + 8 + (vu ? 18 : 0);
     if (m.Type == "shot") return ShotSize().Height + 4 + 16 + 8 + (vu ? 18 : 0);
     int h = OsUi.IsChip(m.Type) ? 30 + 4 + 16 + 12 : BubbleSize(m).Height + 4 + 16 + 8;
     if (OsUi.IsPic(m.Type)) h += JokeSize(m.Type).Height + 6;
@@ -629,14 +700,35 @@ public class ChatView : Control {
       return;
     }
     int lastSeenMine = LastSeenIndex();
-    shotRects.Clear(); chipRects.Clear(); linkRects.Clear();
+    shotRects.Clear(); chipRects.Clear(); linkRects.Clear(); msgRects.Clear();
     int y = 14 - scroll;
     for (int i = 0; i < Items.Count; i++) {
       OsMsg m = Items[i];
       int h = ItemHeight(m, i == lastSeenMine);
       if (y + h < 0 || y > Height) { y += h; continue; }
       string meta = (m.Mine ? "" : m.Name + " - ") + OsUi.Clock(m.Time);
-      if (m.Type == "shot") {
+      if (m.Type == "gif") {
+        Size ss = GifSize();
+        int sx = m.Mine ? Width - 14 - ss.Width : 14;
+        Rectangle sr = new Rectangle(sx, y, ss.Width, ss.Height);
+        using (GraphicsPath p = OsUi.Round(sr, 14)) {
+          using (SolidBrush b = new SolidBrush(OsUi.Bubble)) g.FillPath(b, p);
+          if (m.Img != null) {
+            try { ImageAnimator.UpdateFrames(m.Img); } catch { }
+            Region old = g.Clip; g.SetClip(p);
+            float sc = Math.Min(ss.Width / (float)m.Img.Width, ss.Height / (float)m.Img.Height);
+            int iw = (int)(m.Img.Width * sc), ih = (int)(m.Img.Height * sc);
+            g.DrawImage(m.Img, new Rectangle(sx + (ss.Width - iw) / 2, y + (ss.Height - ih) / 2, iw, ih));
+            g.Clip = old;
+          } else {
+            TextRenderer.DrawText(g, m.ImgFailed ? "GIF not available" : "Loading GIF...", fMeta, sr, OsUi.Mute, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+          }
+          if (selected.Contains(SelKey(m))) using (Pen sp = new Pen(OsUi.Blue, 2.5f)) g.DrawPath(sp, p);
+        }
+        shotRects.Add(new KeyValuePair<Rectangle, OsMsg>(sr, m));
+        msgRects.Add(new KeyValuePair<Rectangle, OsMsg>(sr, m));
+        TextRenderer.DrawText(g, meta + "  -  GIF", fMeta, new Rectangle(m.Mine ? 0 : sx + 6, y + ss.Height + 4, m.Mine ? Width - 20 : Width, 16), OsUi.Mute, m.Mine ? TextFormatFlags.Right : TextFormatFlags.Left);
+      } else if (m.Type == "shot") {
         Size ss = ShotSize();
         int sx = m.Mine ? Width - 14 - ss.Width : 14;
         Rectangle sr = new Rectangle(sx, y, ss.Width, ss.Height);
@@ -685,6 +777,8 @@ public class ChatView : Control {
         Font mf = hasLink ? (m.Mine ? fBodyU : fSerifU) : MsgFont(m);
         TextRenderer.DrawText(g, m.Text, mf, new Rectangle(x + 14, y + 9, bs.Width - 28, bs.Height - 18), hasLink ? OsUi.Blue : OsUi.Ink, fill, WrapFlags);
         if (hasLink) linkRects.Add(new KeyValuePair<Rectangle, OsMsg>(r, m));
+        msgRects.Add(new KeyValuePair<Rectangle, OsMsg>(r, m));
+        if (selected.Contains(SelKey(m))) using (GraphicsPath sp = OsUi.Round(new Rectangle(r.X + 1, r.Y + 1, r.Width - 2, r.Height - 2), Math.Min(16, bs.Height / 2f))) using (Pen pn = new Pen(OsUi.Blue, 2.5f)) g.DrawPath(pn, sp);
         TextRenderer.DrawText(g, meta, fMeta, new Rectangle(m.Mine ? 0 : x + 6, y + bs.Height + 4, m.Mine ? Width - 20 : Width, 16), OsUi.Mute, m.Mine ? TextFormatFlags.Right : TextFormatFlags.Left);
         y = y0;
       }
@@ -702,6 +796,18 @@ public class ChatView : Control {
       int th = Math.Max(30, Height * Height / ch);
       int ty = (int)((Height - th) * (scroll / (float)Math.Max(1, ch - Height)));
       using (GraphicsPath p = OsUi.Round(new Rectangle(Width - 7, ty + 2, 4, th - 4), 2)) using (SolidBrush b = new SolidBrush(OsUi.Line)) g.FillPath(b, p);
+    }
+    copyRect = Rectangle.Empty; clearRect = Rectangle.Empty;
+    if (selected.Count > 0) {
+      string ct = "Copy " + selected.Count + (selected.Count == 1 ? " message" : " messages");
+      Size cs = TextRenderer.MeasureText(ct, fChip);
+      int bw = cs.Width + 28, xw = 34, gap = 6, tot = bw + gap + xw;
+      copyRect = new Rectangle((Width - tot) / 2, Height - 44, bw, 32);
+      clearRect = new Rectangle(copyRect.Right + gap, Height - 44, xw, 32);
+      using (GraphicsPath p = OsUi.Round(copyRect, 16)) using (SolidBrush b = new SolidBrush(OsUi.Blue)) g.FillPath(b, p);
+      TextRenderer.DrawText(g, ct, fChip, copyRect, Color.White, OsUi.Blue, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+      using (GraphicsPath p = OsUi.Round(clearRect, 16)) using (SolidBrush b = new SolidBrush(OsUi.Box)) g.FillPath(b, p);
+      TextRenderer.DrawText(g, "X", fChip, clearRect, OsUi.Ink, OsUi.Box, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
     }
   }
 }
@@ -763,11 +869,12 @@ public class ChatForm : Form {
   Panel sig, bottom;
   RoundBtn bRed, bYel, bGrn;
   TextBox input;
-  IconBtn sendBtn, jokeBtn, shotBtn, cryBtn, angryBtn, cringeBtn, heartBtn;
+  IconBtn sendBtn, jokeBtn, shotBtn, cryBtn, angryBtn, cringeBtn, heartBtn, gifBtn;
   public bool Quitting;
   bool wide;
   SettingsView settings;
   FxView fxPage;
+  GifView gifPage;
 
   public ChatForm(OsApp app) {
     App = app;
@@ -806,6 +913,8 @@ public class ChatForm : Form {
     cringeBtn.Click += delegate { App.Send(OsUi.CringeText, "cringe"); App.PlayCringe(); FocusInput(); };
     heartBtn = new IconBtn("heart"); heartBtn.BackColor = OsUi.Box; bottom.Controls.Add(heartBtn);
     heartBtn.Click += delegate { App.Send(OsUi.HeartText, "heart"); App.PlayHeart(); FocusInput(); };
+    gifBtn = new IconBtn("gif"); gifBtn.BackColor = OsUi.Box; bottom.Controls.Add(gifBtn);
+    gifBtn.Click += delegate { gifPage.Open(); };
     shotBtn = new IconBtn("screen"); shotBtn.BackColor = OsUi.Box;
     bottom.Controls.Add(input); bottom.Controls.Add(sendBtn); bottom.Controls.Add(jokeBtn); bottom.Controls.Add(shotBtn);
     shotBtn.Click += delegate {
@@ -828,11 +937,12 @@ public class ChatForm : Form {
     bRed.Click += delegate { Signal("red"); };
     bYel.Click += delegate { Signal("yellow"); };
     bGrn.Click += delegate { Signal("green"); };
-    KeyDown += delegate(object o, KeyEventArgs e) { if (e.KeyCode == Keys.Escape) { if (settings.Visible) settings.Visible = false; else if (fxPage.Visible) fxPage.Visible = false; else Hide(); } };
+    KeyDown += delegate(object o, KeyEventArgs e) { if (e.KeyCode == Keys.Escape) { if (settings.Visible) settings.Visible = false; else if (fxPage.Visible) fxPage.Visible = false; else if (gifPage.Visible) gifPage.Visible = false; else if (View.HasSelection()) View.ClearSelection(); else Hide(); } };
     settings = new SettingsView(this); settings.Visible = false;
     Controls.Add(settings);
     Head.Gear.Click += delegate { settings.Open(); };
     fxPage = new FxView(this); fxPage.Visible = false;
+    gifPage = new GifView(this); gifPage.Visible = false; Controls.Add(gifPage);
     Controls.Add(fxPage);
     Head.Fx.Click += delegate { fxPage.Open(); };
     Head.Stop.Click += delegate { App.StopSounds(); };
@@ -868,13 +978,15 @@ public class ChatForm : Form {
     View.Bounds = new Rectangle(1, 139, w, h - 138 - 72);
     if (settings != null) settings.Bounds = new Rectangle(1, 1, w, h);
     if (fxPage != null) fxPage.Bounds = new Rectangle(1, 1, w, h);
+    if (gifPage != null) gifPage.Bounds = new Rectangle(1, 1, w, h);
   }
   public void ApplyTheme() {
     BackColor = OsUi.Line;
     foreach (Control c in new Control[] { Head, sig, View, bottom, Head.Gear, Head.Fx, Head.Stop, Head.Min, Head.Expand, Head.Close, bRed, bYel, bGrn }) { c.BackColor = OsUi.Bg; c.Invalidate(); }
-    input.BackColor = OsUi.Box; input.ForeColor = OsUi.Ink; sendBtn.BackColor = OsUi.Box; sendBtn.Invalidate(); jokeBtn.BackColor = OsUi.Box; jokeBtn.Invalidate(); cryBtn.BackColor = OsUi.Box; cryBtn.Invalidate(); angryBtn.BackColor = OsUi.Box; angryBtn.Invalidate(); cringeBtn.BackColor = OsUi.Box; cringeBtn.Invalidate(); heartBtn.BackColor = OsUi.Box; heartBtn.Invalidate(); shotBtn.BackColor = OsUi.Box; shotBtn.Invalidate();
+    input.BackColor = OsUi.Box; input.ForeColor = OsUi.Ink; sendBtn.BackColor = OsUi.Box; sendBtn.Invalidate(); jokeBtn.BackColor = OsUi.Box; jokeBtn.Invalidate(); cryBtn.BackColor = OsUi.Box; cryBtn.Invalidate(); angryBtn.BackColor = OsUi.Box; angryBtn.Invalidate(); cringeBtn.BackColor = OsUi.Box; cringeBtn.Invalidate(); heartBtn.BackColor = OsUi.Box; heartBtn.Invalidate(); gifBtn.BackColor = OsUi.Box; gifBtn.Invalidate(); shotBtn.BackColor = OsUi.Box; shotBtn.Invalidate();
     settings.ApplyTheme();
     fxPage.ApplyTheme();
+    gifPage.ApplyTheme();
     Invalidate(true);
   }
   void LayoutSignals() {
@@ -886,13 +998,14 @@ public class ChatForm : Form {
   void LayoutBottom() {
     int boxW = bottom.Width - 24;
     // compact row: 6 small buttons + send
-    input.Bounds = new Rectangle(28, 12 + (48 - input.PreferredHeight) / 2, boxW - 16 - 260, input.PreferredHeight);
-    shotBtn.Bounds = new Rectangle(12 + boxW - 260, 19, 34, 34);
-    heartBtn.Bounds = new Rectangle(12 + boxW - 224, 19, 34, 34);
-    cringeBtn.Bounds = new Rectangle(12 + boxW - 188, 19, 34, 34);
-    angryBtn.Bounds = new Rectangle(12 + boxW - 152, 19, 34, 34);
-    cryBtn.Bounds = new Rectangle(12 + boxW - 116, 19, 34, 34);
-    jokeBtn.Bounds = new Rectangle(12 + boxW - 80, 19, 34, 34);
+    input.Bounds = new Rectangle(28, 12 + (48 - input.PreferredHeight) / 2, boxW - 16 - 270, input.PreferredHeight);
+    shotBtn.Bounds = new Rectangle(12 + boxW - 270, 20, 32, 32);
+    gifBtn.Bounds = new Rectangle(12 + boxW - 238, 20, 32, 32);
+    heartBtn.Bounds = new Rectangle(12 + boxW - 206, 20, 32, 32);
+    cringeBtn.Bounds = new Rectangle(12 + boxW - 174, 20, 32, 32);
+    angryBtn.Bounds = new Rectangle(12 + boxW - 142, 20, 32, 32);
+    cryBtn.Bounds = new Rectangle(12 + boxW - 110, 20, 32, 32);
+    jokeBtn.Bounds = new Rectangle(12 + boxW - 78, 20, 32, 32);
     sendBtn.Bounds = new Rectangle(12 + boxW - 44, 18, 36, 36);
   }
   public void Place() {
@@ -931,6 +1044,158 @@ public class ChatForm : Form {
     }
     string note = input.Text.Trim(); input.Text = "";
     App.Send(note, kind);
+  }
+}
+
+// GIF page: trending GIFs + search (GIPHY), click one to send it
+public class GifView : Control {
+  ChatForm form;
+  IconBtn close;
+  Panel searchBox, keyPanel;
+  TextBox search, keyBox;
+  FlowLayoutPanel grid;
+  Label status, powered;
+  System.Windows.Forms.Timer typeTimer;
+  int reqId;
+  Font fTitle = new Font("Segoe UI Semibold", 14f);
+  Font fSub = new Font("Segoe UI", 9f);
+  public GifView(ChatForm f) {
+    SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+    form = f; BackColor = OsUi.Bg;
+    close = new IconBtn("close"); Controls.Add(close);
+    close.Click += delegate { Visible = false; form.FocusInput(); };
+    searchBox = new Panel(); searchBox.BackColor = OsUi.Box; Controls.Add(searchBox);
+    search = new TextBox(); search.BorderStyle = BorderStyle.None; search.Font = new Font("Segoe UI", 11f); search.BackColor = OsUi.Box; search.ForeColor = OsUi.Ink;
+    searchBox.Controls.Add(search);
+    searchBox.Paint += delegate(object o, PaintEventArgs e) {
+      e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+      if (search.Text == "" && !search.Focused) TextRenderer.DrawText(e.Graphics, "Search GIFs (ex: mbrok, haha, merci...)", search.Font, new Point(12, 9), OsUi.Mute);
+    };
+    search.TextChanged += delegate { typeTimer.Stop(); typeTimer.Start(); };
+    search.GotFocus += delegate { searchBox.Invalidate(); };
+    search.LostFocus += delegate { searchBox.Invalidate(); };
+    search.KeyDown += delegate(object o, KeyEventArgs e) {
+      if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; typeTimer.Stop(); Load(search.Text); }
+      if (e.KeyCode == Keys.Escape) { e.SuppressKeyPress = true; Visible = false; form.FocusInput(); }
+    };
+    typeTimer = new System.Windows.Forms.Timer(); typeTimer.Interval = 600;
+    typeTimer.Tick += delegate { typeTimer.Stop(); Load(search.Text); };
+    grid = new FlowLayoutPanel(); grid.AutoScroll = true; grid.BackColor = OsUi.Bg; grid.WrapContents = true; Controls.Add(grid);
+    status = new Label(); status.Font = fSub; status.ForeColor = OsUi.Mute; status.BackColor = OsUi.Bg; status.AutoSize = false; status.TextAlign = ContentAlignment.MiddleCenter; Controls.Add(status);
+    powered = new Label(); powered.Text = "Powered by GIPHY"; powered.Font = new Font("Segoe UI", 8f); powered.ForeColor = OsUi.Mute; powered.BackColor = OsUi.Bg; powered.AutoSize = false; powered.TextAlign = ContentAlignment.MiddleRight; Controls.Add(powered);
+    // asked once: the free GIPHY key
+    keyPanel = new Panel(); keyPanel.BackColor = OsUi.Bg; Controls.Add(keyPanel);
+    Label kl = new Label(); kl.Font = fSub; kl.ForeColor = OsUi.Ink; kl.BackColor = OsUi.Bg; kl.AutoSize = false;
+    kl.Text = "GIFs need a free GIPHY key (one time).\n1. Click the link below and sign in / sign up (free).\n2. Click \"Create an API Key\", choose \"API\", give any name.\n3. Copy the key, paste it here and click Save.";
+    kl.Bounds = new Rectangle(0, 0, 400, 78); kl.Tag = "w"; keyPanel.Controls.Add(kl);
+    LinkLabel link = new LinkLabel(); link.Text = "developers.giphy.com/dashboard"; link.Font = fSub; link.LinkColor = OsUi.Blue; link.BackColor = OsUi.Bg; link.AutoSize = true; link.Location = new Point(0, 82);
+    link.LinkClicked += delegate { OsUi.OpenLink("https://developers.giphy.com/dashboard/"); };
+    keyPanel.Controls.Add(link);
+    Panel kb = new Panel(); kb.BackColor = OsUi.Box; kb.Bounds = new Rectangle(0, 108, 260, 34); kb.Tag = "w2"; keyPanel.Controls.Add(kb);
+    keyBox = new TextBox(); keyBox.BorderStyle = BorderStyle.None; keyBox.Font = new Font("Segoe UI", 10.5f); keyBox.BackColor = OsUi.Box; keyBox.ForeColor = OsUi.Ink; keyBox.Bounds = new Rectangle(10, 8, 240, 20); kb.Controls.Add(keyBox);
+    RoundBtn save = new RoundBtn("Save", OsUi.Blue, Color.White); save.BackColor = OsUi.Bg; save.Bounds = new Rectangle(270, 108, 80, 34); save.Tag = "save"; keyPanel.Controls.Add(save);
+    save.Click += delegate {
+      string k = keyBox.Text.Trim();
+      if (k.Length < 10) { MessageBox.Show(form, "Paste the GIPHY key first.", "Office Signal"); return; }
+      form.App.SetGiphyKey(k); ShowKey(false); Load(search.Text);
+    };
+  }
+  void ShowKey(bool on) { keyPanel.Visible = on; searchBox.Visible = !on; grid.Visible = !on; powered.Visible = !on; if (on) SetStatus(""); }
+  void SetStatus(string t) { status.Text = t; status.Visible = t != ""; if (t != "") status.BringToFront(); }
+  public void Open() {
+    Visible = true; BringToFront();
+    if (form.App.GiphyKey() == "") { ShowKey(true); keyBox.Focus(); return; }
+    ShowKey(false);
+    if (grid.Controls.Count == 0) Load(search.Text);
+    search.Focus(); search.SelectAll();
+  }
+  public void ApplyTheme() {
+    BackColor = OsUi.Bg; close.BackColor = OsUi.Bg; grid.BackColor = OsUi.Bg; status.BackColor = OsUi.Bg; powered.BackColor = OsUi.Bg; keyPanel.BackColor = OsUi.Bg;
+    searchBox.BackColor = OsUi.Box; search.BackColor = OsUi.Box; search.ForeColor = OsUi.Ink;
+    foreach (Control c in keyPanel.Controls) { if (c is Label && !(c is LinkLabel)) { c.BackColor = OsUi.Bg; c.ForeColor = OsUi.Ink; } }
+    Invalidate(true);
+  }
+  static string Str(object o, params string[] path) {
+    foreach (string k in path) { Dictionary<string, object> d = o as Dictionary<string, object>; if (d == null || !d.TryGetValue(k, out o)) return ""; }
+    return o as string ?? "";
+  }
+  // asks GIPHY for trending (empty search) or for the search words
+  void Load(string q) {
+    string key = form.App.GiphyKey();
+    if (key == "") { ShowKey(true); return; }
+    q = (q ?? "").Trim();
+    int id = ++reqId;
+    SetStatus("Loading GIFs...");
+    string url = q == ""
+      ? "https://api.giphy.com/v1/gifs/trending?api_key=" + Uri.EscapeDataString(key) + "&limit=30&rating=pg-13"
+      : "https://api.giphy.com/v1/gifs/search?api_key=" + Uri.EscapeDataString(key) + "&q=" + Uri.EscapeDataString(q) + "&limit=30&rating=pg-13&lang=fr";
+    ThreadPool.QueueUserWorkItem(delegate {
+      List<string[]> res = new List<string[]>(); string err = null; bool badKey = false;
+      try {
+        string json;
+        using (WebClient wc = new WebClient()) { wc.Encoding = Encoding.UTF8; json = wc.DownloadString(url); }
+        Dictionary<string, object> root = new JavaScriptSerializer().DeserializeObject(json) as Dictionary<string, object>;
+        object data; object[] arr = null;
+        if (root != null && root.TryGetValue("data", out data)) arr = data as object[];
+        if (arr != null) foreach (object it in arr) {
+          string small = Str(it, "images", "fixed_width_small", "url");
+          string send = Str(it, "images", "fixed_width", "url");
+          if (small == "") small = send;
+          if (send == "") send = small;
+          if (send != "") res.Add(new string[] { small, send });
+        }
+      } catch (WebException we) {
+        HttpWebResponse hr = we.Response as HttpWebResponse;
+        if (hr != null && (hr.StatusCode == HttpStatusCode.Unauthorized || hr.StatusCode == HttpStatusCode.Forbidden)) badKey = true;
+        else if (hr != null && (int)hr.StatusCode == 429) err = "Too many searches this hour. Try again later.";
+        else err = "Couldn't load GIFs. Check the internet.";
+      } catch { err = "Couldn't load GIFs."; }
+      try {
+        BeginInvoke((MethodInvoker)delegate {
+          if (id != reqId) return;
+          if (badKey) { form.App.SetGiphyKey(""); ShowKey(true); MessageBox.Show(form, "This GIPHY key doesn't work. Paste it again.", "Office Signal"); return; }
+          Fill(res);
+          SetStatus(err ?? (res.Count == 0 ? "No GIF found." : ""));
+        });
+      } catch { }
+    });
+  }
+  void Fill(List<string[]> res) {
+    grid.SuspendLayout();
+    List<Control> old = new List<Control>(); foreach (Control c in grid.Controls) old.Add(c);
+    grid.Controls.Clear();
+    foreach (Control c in old) { PictureBox pb = c as PictureBox; if (pb != null) { try { pb.CancelAsync(); } catch { } } c.Dispose(); }
+    int cw = CellW();
+    foreach (string[] r in res) {
+      PictureBox pb = new PictureBox(); pb.SizeMode = PictureBoxSizeMode.Zoom; pb.BackColor = OsUi.Box; pb.Cursor = Cursors.Hand;
+      pb.Size = new Size(cw, 110); pb.Margin = new Padding(3);
+      string sendUrl = r[1];
+      pb.Click += delegate { form.App.Send("", "gif", sendUrl, null); Visible = false; form.FocusInput(); };
+      grid.Controls.Add(pb);
+      try { pb.LoadAsync(r[0]); } catch { }
+    }
+    grid.ResumeLayout();
+    grid.AutoScrollPosition = new Point(0, 0);
+  }
+  int CellW() { return Math.Max(80, (grid.ClientSize.Width - SystemInformation.VerticalScrollBarWidth - 14) / 2); }
+  protected override void OnResize(EventArgs e) {
+    base.OnResize(e);
+    close.Bounds = new Rectangle(Width - 50, 16, 38, 38);
+    searchBox.Bounds = new Rectangle(16, 64, Width - 32, 38);
+    search.Bounds = new Rectangle(12, 9, searchBox.Width - 24, 22);
+    grid.Bounds = new Rectangle(13, 112, Width - 22, Math.Max(40, Height - 112 - 24));
+    status.Bounds = new Rectangle(16, 112, Width - 32, 40);
+    powered.Bounds = new Rectangle(16, Height - 22, Width - 32, 18);
+    keyPanel.Bounds = new Rectangle(16, 64, Width - 32, 160);
+    foreach (Control c in keyPanel.Controls) { if ((c.Tag as string) == "w") c.Width = keyPanel.Width; }
+    int cw = CellW();
+    foreach (Control c in grid.Controls) c.Width = cw;
+  }
+  protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); if (e.Button == MouseButtons.Left && e.Y < 60) OsNative.Drag(form); }
+  protected override void OnPaint(PaintEventArgs e) {
+    Graphics g = e.Graphics; g.Clear(BackColor);
+    TextRenderer.DrawText(g, "GIFs", fTitle, new Point(16, 10), OsUi.Ink);
+    TextRenderer.DrawText(g, "Search, then click a GIF to send it", fSub, new Point(18, 41), OsUi.Mute);
   }
 }
 
@@ -1929,6 +2194,12 @@ public class OsApp : ApplicationContext {
   public void PlayHeart() { Duck(); if (VoiceOn) PlayFile("heart"); }
   // ---- sounds from myinstants.com (Morocco page), loaded on the PC and cached ----
   public List<string[]> WebFx = new List<string[]>();
+  // GIPHY key for the GIF page (saved on this PC in giphy.txt)
+  public string GiphyKey() {
+    try { string f = Path.Combine(cfgDir, "giphy.txt"); if (File.Exists(f)) { string k = File.ReadAllText(f).Trim(); if (k != "") return k; } } catch { }
+    return OsUi.GiphyKey;
+  }
+  public void SetGiphyKey(string k) { try { Directory.CreateDirectory(cfgDir); File.WriteAllText(Path.Combine(cfgDir, "giphy.txt"), k ?? ""); } catch { } }
   // sounds hidden from the Sound effects page (saved on this PC in fxhidden.txt)
   List<string> fxHidden;
   public bool FxHidden(string id) {
@@ -2281,7 +2552,7 @@ public class OsApp : ApplicationContext {
       if (m.Time > lastOtherTime) lastOtherTime = m.Time;
       Chat.Head.Invalidate();
     }
-    if (m.Type == "shot" && m.Img == null && m.Url != "") LoadShot(m);
+    if ((m.Type == "shot" || m.Type == "gif") && m.Img == null && m.Url != "") LoadShot(m);
     Chat.View.Add(m);
     if (live && !m.Mine && m.Type == "live") { StartAlert("live", m.Name, ""); return; }
     if (!m.Mine && m.Type == "livestop") {
@@ -2289,8 +2560,8 @@ public class OsApp : ApplicationContext {
       if (Lit.Contains("live")) ClearKind("live");
       return;
     }
-    if (live && !m.Mine && m.Type == "shot") {
-      if (!ChatActive()) { Unread++; StartAlert("msg", m.Name, "sent a screenshot"); }
+    if (live && !m.Mine && (m.Type == "shot" || m.Type == "gif")) {
+      if (!ChatActive()) { Unread++; StartAlert("msg", m.Name, m.Type == "gif" ? "sent a GIF" : "sent a screenshot", false); }
       Pill.Invalidate();
     } else if (live && !m.Mine) {
       if (m.Type == "joke") PlayJoke();
@@ -2313,7 +2584,11 @@ public class OsApp : ApplicationContext {
     ThreadPool.QueueUserWorkItem(delegate {
       Image img = null;
       try { using (WebClient wc = new WebClient()) { byte[] data = wc.DownloadData(url); img = Image.FromStream(new MemoryStream(data)); } } catch { }
-      Ui(delegate { if (img != null) m.Img = img; else m.ImgFailed = true; Chat.View.Invalidate(); });
+      Ui(delegate {
+        if (img != null) { m.Img = img; try { if (ImageAnimator.CanAnimate(img)) ImageAnimator.Animate(img, ChatView.GifFrame); } catch { } }
+        else m.ImgFailed = true;
+        Chat.View.Invalidate();
+      });
     });
   }
   public void SendShot(Bitmap shot) {
