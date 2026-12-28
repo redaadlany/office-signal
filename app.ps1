@@ -3,7 +3,7 @@
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing, Microsoft.VisualBasic
 try {
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-$global:appVersion = '2026-12-28.3'
+$global:appVersion = '2026-12-28.4'
 
 function Get-VerNum([string]$v) { try { $q = $v.Trim().Split('.'); return ([int64]($q[0].Replace('-', '')) * 1000 + [int64]$q[1]) } catch { return [int64]0 } }
 function Get-TextVer([string]$t) { if ($t -match "appVersion = '([^']+)'") { return $matches[1] } else { return '' } }
@@ -456,6 +456,56 @@ public static class OsUi {
     return d.ToString("ddd HH:mm");
   }
   public static long Now() { return (long)(DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds; }
+}
+
+// text box with Ctrl+A (select all), Ctrl+Z (undo, many steps) and Ctrl+Y / Ctrl+Shift+Z (redo)
+public class EditBox : TextBox {
+  List<string> undoT = new List<string>(); List<int> undoP = new List<int>();
+  List<string> redoT = new List<string>(); List<int> redoP = new List<int>();
+  string last = ""; int lastPos = 0; int lastTick = 0; bool busy;
+  // text set by the app (message sent, page opened) starts a new history
+  public override string Text {
+    get { return base.Text; }
+    set {
+      busy = true;
+      try { base.Text = value; } finally { busy = false; }
+      if (undoT != null) { undoT.Clear(); undoP.Clear(); redoT.Clear(); redoP.Clear(); }
+      last = base.Text; lastPos = last.Length;
+    }
+  }
+  protected override void OnTextChanged(EventArgs e) {
+    if (!busy) {
+      string now = base.Text;
+      if (now != last) {
+        int tick = Environment.TickCount;
+        // letters typed in a row are undone word by word
+        bool typing = now.Length == last.Length + 1 && undoT.Count > 0 && unchecked(tick - lastTick) < 1500 && !(last.Length > 0 && last[last.Length - 1] == ' ');
+        if (!typing) {
+          undoT.Add(last); undoP.Add(lastPos);
+          if (undoT.Count > 200) { undoT.RemoveAt(0); undoP.RemoveAt(0); }
+        }
+        redoT.Clear(); redoP.Clear();
+        last = now; lastPos = SelectionStart; lastTick = tick;
+      }
+    }
+    base.OnTextChanged(e);
+  }
+  void Step(List<string> fromT, List<int> fromP, List<string> toT, List<int> toP) {
+    if (fromT.Count == 0) return;
+    int i = fromT.Count - 1; string t = fromT[i]; int p = fromP[i];
+    fromT.RemoveAt(i); fromP.RemoveAt(i);
+    toT.Add(base.Text); toP.Add(SelectionStart);
+    busy = true;
+    try { base.Text = t; } finally { busy = false; }
+    last = t; lastPos = Math.Max(0, Math.Min(p, t.Length)); lastTick = Environment.TickCount - 5000;
+    Select(lastPos, 0); ScrollToCaret();
+  }
+  protected override bool ProcessCmdKey(ref Message msg, Keys keyData) {
+    if (keyData == (Keys.Control | Keys.A)) { SelectAll(); return true; }
+    if (keyData == (Keys.Control | Keys.Z)) { Step(undoT, undoP, redoT, redoP); return true; }
+    if (keyData == (Keys.Control | Keys.Y) || keyData == (Keys.Control | Keys.Shift | Keys.Z)) { Step(redoT, redoP, undoT, undoP); return true; }
+    return base.ProcessCmdKey(ref msg, keyData);
+  }
 }
 
 public class RoundBtn : Control {
@@ -1034,12 +1084,13 @@ public class ChatForm : Form {
     bottom = new Panel(); bottom.BackColor = OsUi.Bg;
     bottom.Paint += delegate(object o, PaintEventArgs e) {
       Graphics g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias;
-      using (GraphicsPath gp = OsUi.Round(new RectangleF(12, 10, bottom.Width - 24, 52), 18)) {
-        using (SolidBrush b = new SolidBrush(OsUi.Box)) g.FillPath(b, gp);
-        using (Pen p = new Pen(OsUi.Line, 1f)) g.DrawPath(p, gp);
+      using (GraphicsPath gp = OsUi.Round(new RectangleF(12, 50, bottom.Width - 24, 52), 18))
+      using (GraphicsPath ep = OsUi.Round(new RectangleF(12, 8, bottom.Width - 24, 36), 18)) {
+        using (SolidBrush b = new SolidBrush(OsUi.Box)) { g.FillPath(b, gp); g.FillPath(b, ep); }
+        using (Pen p = new Pen(OsUi.Line, 1f)) { g.DrawPath(p, gp); g.DrawPath(p, ep); }
       }
     };
-    input = new TextBox(); input.BorderStyle = BorderStyle.None; input.BackColor = OsUi.Box; input.ForeColor = OsUi.Ink; input.Font = new Font("Segoe UI", 11f);
+    input = new EditBox(); input.BorderStyle = BorderStyle.None; input.BackColor = OsUi.Box; input.ForeColor = OsUi.Ink; input.Font = new Font("Segoe UI", 11f);
     input.MaxLength = 2000;
     sendBtn = new IconBtn("send"); sendBtn.BackColor = OsUi.Box;
     jokeBtn = new IconBtn("joke"); jokeBtn.BackColor = OsUi.Box;
@@ -1126,8 +1177,8 @@ public class ChatForm : Form {
     if (Head == null || sig == null || View == null || bottom == null) return;
     Head.Bounds = new Rectangle(1, 1, w, 70);
     sig.Bounds = new Rectangle(1, 71, w, 68);
-    bottom.Bounds = new Rectangle(1, h + 1 - 72, w, 72);
-    View.Bounds = new Rectangle(1, 139, w, h - 138 - 72);
+    bottom.Bounds = new Rectangle(1, h + 1 - 112, w, 112);
+    View.Bounds = new Rectangle(1, 139, w, h - 138 - 112);
     if (settings != null) settings.Bounds = new Rectangle(1, 1, w, h);
     if (fxPage != null) fxPage.Bounds = new Rectangle(1, 1, w, h);
     if (gifPage != null) gifPage.Bounds = new Rectangle(1, 1, w, h);
@@ -1149,21 +1200,16 @@ public class ChatForm : Form {
   }
   void LayoutBottom() {
     int boxW = bottom.Width - 24;
-    // compact row: 12 small buttons + send (21 px each)
-    input.Bounds = new Rectangle(28, 12 + (48 - input.PreferredHeight) / 2, boxW - 16 - 296, input.PreferredHeight);
-    shotBtn.Bounds = new Rectangle(12 + boxW - 296, 25, 21, 22);
-    gifBtn.Bounds = new Rectangle(12 + boxW - 275, 25, 21, 22);
-    dangerBtn.Bounds = new Rectangle(12 + boxW - 254, 25, 21, 22);
-    nodBtn.Bounds = new Rectangle(12 + boxW - 233, 25, 21, 22);
-    policeBtn.Bounds = new Rectangle(12 + boxW - 212, 25, 21, 22);
-    foodBtn.Bounds = new Rectangle(12 + boxW - 191, 25, 21, 22);
-    indiaBtn.Bounds = new Rectangle(12 + boxW - 170, 25, 21, 22);
-    heartBtn.Bounds = new Rectangle(12 + boxW - 149, 25, 21, 22);
-    cringeBtn.Bounds = new Rectangle(12 + boxW - 128, 25, 21, 22);
-    angryBtn.Bounds = new Rectangle(12 + boxW - 107, 25, 21, 22);
-    cryBtn.Bounds = new Rectangle(12 + boxW - 86, 25, 21, 22);
-    jokeBtn.Bounds = new Rectangle(12 + boxW - 65, 25, 21, 22);
-    sendBtn.Bounds = new Rectangle(12 + boxW - 44, 18, 36, 36);
+    // top bar: all the emoji buttons, spread evenly
+    IconBtn[] em = new IconBtn[] { jokeBtn, cryBtn, angryBtn, cringeBtn, heartBtn, indiaBtn, foodBtn, policeBtn, nodBtn, dangerBtn };
+    int step = Math.Min(54, (boxW - 16) / em.Length);
+    int ex = 12 + (boxW - step * em.Length) / 2;
+    for (int i = 0; i < em.Length; i++) em[i].Bounds = new Rectangle(ex + i * step + (step - 32) / 2, 11, 32, 30);
+    // under it: the text box, screen, GIF and send
+    input.Bounds = new Rectangle(28, 52 + (48 - input.PreferredHeight) / 2, boxW - 16 - 116, input.PreferredHeight);
+    shotBtn.Bounds = new Rectangle(12 + boxW - 110, 61, 30, 30);
+    gifBtn.Bounds = new Rectangle(12 + boxW - 78, 61, 30, 30);
+    sendBtn.Bounds = new Rectangle(12 + boxW - 44, 58, 36, 36);
   }
   public void Place() {
     Rectangle wa = Screen.PrimaryScreen.WorkingArea;
@@ -1222,7 +1268,7 @@ public class GifView : Control {
     close = new IconBtn("close"); Controls.Add(close);
     close.Click += delegate { Visible = false; form.FocusInput(); };
     searchBox = new Panel(); searchBox.BackColor = OsUi.Box; Controls.Add(searchBox);
-    search = new TextBox(); search.BorderStyle = BorderStyle.None; search.Font = new Font("Segoe UI", 11f); search.BackColor = OsUi.Box; search.ForeColor = OsUi.Ink;
+    search = new EditBox(); search.BorderStyle = BorderStyle.None; search.Font = new Font("Segoe UI", 11f); search.BackColor = OsUi.Box; search.ForeColor = OsUi.Ink;
     searchBox.Controls.Add(search);
     searchBox.Paint += delegate(object o, PaintEventArgs e) {
       e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
@@ -1249,7 +1295,7 @@ public class GifView : Control {
     link.LinkClicked += delegate { OsUi.OpenLink("https://developers.giphy.com/dashboard/"); };
     keyPanel.Controls.Add(link);
     Panel kb = new Panel(); kb.BackColor = OsUi.Box; kb.Bounds = new Rectangle(0, 108, 260, 34); kb.Tag = "w2"; keyPanel.Controls.Add(kb);
-    keyBox = new TextBox(); keyBox.BorderStyle = BorderStyle.None; keyBox.Font = new Font("Segoe UI", 10.5f); keyBox.BackColor = OsUi.Box; keyBox.ForeColor = OsUi.Ink; keyBox.Bounds = new Rectangle(10, 8, 240, 20); kb.Controls.Add(keyBox);
+    keyBox = new EditBox(); keyBox.BorderStyle = BorderStyle.None; keyBox.Font = new Font("Segoe UI", 10.5f); keyBox.BackColor = OsUi.Box; keyBox.ForeColor = OsUi.Ink; keyBox.Bounds = new Rectangle(10, 8, 240, 20); kb.Controls.Add(keyBox);
     RoundBtn save = new RoundBtn("Save", OsUi.Blue, Color.White); save.BackColor = OsUi.Bg; save.Bounds = new Rectangle(270, 108, 80, 34); save.Tag = "save"; keyPanel.Controls.Add(save);
     save.Click += delegate {
       string k = keyBox.Text.Trim();
@@ -1497,7 +1543,7 @@ public class SettingsView : Control {
     SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
     form = f; BackColor = OsUi.Bg; Cursor = Cursors.Default;
     close = new IconBtn("close");
-    nameBox = new TextBox(); nameBox.BorderStyle = BorderStyle.None; nameBox.Font = new Font("Segoe UI", 11f); nameBox.MaxLength = 40;
+    nameBox = new EditBox(); nameBox.BorderStyle = BorderStyle.None; nameBox.Font = new Font("Segoe UI", 11f); nameBox.MaxLength = 40;
     save = new RoundBtn("Save", OsUi.Blue, Color.White);
     Controls.Add(close); Controls.Add(nameBox); Controls.Add(save);
     close.Click += delegate { Visible = false; form.FocusInput(); };
