@@ -3,7 +3,7 @@
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing, Microsoft.VisualBasic
 try {
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-$global:appVersion = '2026-12-28.8'
+$global:appVersion = '2026-12-28.9'
 
 function Get-VerNum([string]$v) { try { $q = $v.Trim().Split('.'); return ([int64]($q[0].Replace('-', '')) * 1000 + [int64]$q[1]) } catch { return [int64]0 } }
 function Get-TextVer([string]$t) { if ($t -match "appVersion = '([^']+)'") { return $matches[1] } else { return '' } }
@@ -73,6 +73,22 @@ public class OsMsg {
   public string Url = "";
   public Image Img;
   public bool ImgFailed, ImgLoading;
+  // "own": a creation made in the app (text + emoji + picture + sound)
+  public string Say = "", Emo = "", Snd = "", SndExt = "";
+  public int PicW, PicH;
+  public bool HasOwnPic { get { return Type == "own" && Url != "" && PicW > 0 && PicH > 0; } }
+}
+
+// one creation, saved on this PC in mine\<id>
+public class OwnItem {
+  public string Id = "", Dir = "", Say = "", Emo = "", SndExt = "", SndName = "";
+  public int PicW, PicH;
+  public string PicUrl, SndUrl;
+  public DateTime PicAt = DateTime.MinValue, SndAt = DateTime.MinValue;
+  public bool Busy;
+  public string PicFile { get { return Path.Combine(Dir, "pic.jpg"); } }
+  public string SndFile { get { return Path.Combine(Dir, "sound" + SndExt); } }
+  public string FullText { get { return (Emo + " " + Say).Trim(); } }
 }
 
 public static class OsNative {
@@ -290,6 +306,22 @@ public static class OsUi {
   public const string HeartText = "\u2764";
   public const string IndiaText = "\uD83C\uDDEE\uD83C\uDDF3 Namaste!";
   public const string FoodText = "\uD83E\uDD58 Wa9t lmakla!";
+  // the emojis of "My creations": one picture (sounds/emoji1.png on GitHub), 12 per line, 64 px each
+  public static readonly string[] Emos = { "\uD83D\uDE02", "\uD83E\uDD23", "\uD83D\uDE05", "\uD83D\uDE0A", "\uD83D\uDE0D", "\uD83D\uDE18", "\uD83D\uDE0E", "\uD83E\uDD29", "\uD83E\uDD73", "\uD83D\uDE1C", "\uD83E\uDD2A", "\uD83D\uDE0F", "\uD83D\uDE12", "\uD83D\uDE44", "\uD83D\uDE2C", "\uD83D\uDE34", "\uD83E\uDD71", "\uD83E\uDD14", "\uD83E\uDD28", "\uD83D\uDE10", "\uD83D\uDE33", "\uD83E\uDD7A", "\uD83D\uDE22", "\uD83D\uDE2D", "\uD83D\uDE21", "\uD83E\uDD2C", "\uD83E\uDD2F", "\uD83D\uDE31", "\uD83E\uDD76", "\uD83E\uDD75", "\uD83E\uDD22", "\uD83E\uDD2E", "\uD83E\uDD27", "\uD83E\uDD12", "\uD83E\uDD21", "\uD83D\uDC7B", "\uD83D\uDC80", "\uD83D\uDC7D", "\uD83E\uDD16", "\uD83D\uDCA9", "\uD83D\uDE08", "\uD83D\uDC40", "\uD83D\uDE48", "\uD83D\uDE49", "\uD83D\uDE4A", "\uD83D\uDC4D", "\uD83D\uDC4E", "\uD83D\uDC4C", "\uD83D\uDC4F", "\uD83D\uDE4F", "\uD83D\uDCAA", "\uD83E\uDD1D", "\uD83E\uDD19", "\uD83D\uDC4B", "\uD83E\uDD1E", "\uD83D\uDC4A", "\uD83E\uDEE1", "\uD83E\uDEE0", "\uD83E\uDD26", "\uD83E\uDD37", "\uD83D\uDC94", "\uD83D\uDCAF", "\uD83D\uDCA5", "\uD83D\uDD25", "\u2B50", "\uD83C\uDF89", "\uD83C\uDF81", "\uD83C\uDFC6", "\uD83D\uDC51", "\uD83D\uDC8E", "\uD83D\uDCB0", "\uD83D\uDE80", "\u2615", "\uD83C\uDF75", "\uD83E\uDD50", "\uD83C\uDF55", "\uD83C\uDF54", "\uD83C\uDF5F", "\uD83C\uDF2E", "\uD83E\uDD58", "\uD83C\uDF57", "\uD83C\uDF49", "\uD83C\uDF4C", "\uD83C\uDF70", "\uD83D\uDC31", "\uD83D\uDC36", "\uD83D\uDC35", "\uD83D\uDC14", "\uD83D\uDC22", "\uD83D\uDC10", "\uD83D\uDC11", "\uD83D\uDC34", "\uD83E\uDD81", "\uD83D\uDC38", "\uD83D\uDC0D", "\uD83E\uDD84", "\u26BD", "\uD83C\uDFC0", "\uD83C\uDFAE", "\uD83C\uDFA7", "\uD83C\uDFB5", "\uD83C\uDFA4", "\uD83D\uDCF8", "\uD83C\uDFAC", "\uD83D\uDCBB", "\uD83D\uDCF1", "\uD83D\uDCDE", "\uD83D\uDD14", "\u23F0", "\u23F3", "\uD83D\uDCCC", "\uD83D\uDCCE", "\uD83D\uDCE6", "\uD83D\uDCE7", "\u2705", "\u274C", "\u2753", "\u2757", "\uD83D\uDCA1", "\uD83C\uDF19" };
+  public static string EmoFile = "";
+  static Image emoSheet;
+  static Image EmoSheet() {
+    if (emoSheet == null) { try { if (EmoFile != "" && File.Exists(EmoFile)) emoSheet = Image.FromStream(new MemoryStream(File.ReadAllBytes(EmoFile))); } catch { } }
+    return emoSheet;
+  }
+  public static bool HasEmo(string e) { return !string.IsNullOrEmpty(e) && Array.IndexOf(Emos, e) >= 0 && EmoSheet() != null; }
+  public static void DrawEmo(Graphics g, string e, Rectangle r) {
+    int i = Array.IndexOf(Emos, e); Image sh = EmoSheet();
+    if (i < 0 || sh == null) return;
+    InterpolationMode old = g.InterpolationMode; g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+    g.DrawImage(sh, r, new Rectangle((i % 12) * 64, (i / 12) * 64, 64, 64), GraphicsUnit.Pixel);
+    g.InterpolationMode = old;
+  }
   static Image food, foodIcon;
   // the chef photo, shown above the "food" message
   public static Image FoodImage() {
@@ -667,6 +699,12 @@ public class IconBtn : Control {
           g.DrawLine(jp, cx - 5, cy - 4.5f, cx - 1.5f, cy - 2.5f); g.DrawLine(jp, cx + 5, cy - 4.5f, cx + 1.5f, cy - 2.5f);
           g.DrawArc(jp, cx - 4, cy + 2.5f, 8, 5, 200, 140);
         }
+      } else if (Kind == "own") {
+        using (Pen op = new Pen(OsUi.Clay, 2f)) {
+          op.StartCap = LineCap.Round; op.EndCap = LineCap.Round;
+          using (GraphicsPath gp = OsUi.Round(new RectangleF(cx - 9, cy - 9, 18, 18), 5)) g.DrawPath(op, gp);
+          g.DrawLine(op, cx - 4, cy, cx + 4, cy); g.DrawLine(op, cx, cy - 4, cx, cy + 4);
+        }
       } else if (Kind == "gear") {
         g.DrawEllipse(pen, cx - 3, cy - 3, 6, 6);
         for (int i = 0; i < 8; i++) {
@@ -719,7 +757,18 @@ public class ChatView : Control {
   Font fSerifU = new Font("Georgia", 11f, FontStyle.Underline);
   List<KeyValuePair<Rectangle, OsMsg>> linkRects = new List<KeyValuePair<Rectangle, OsMsg>>();
   int MaxFor(OsMsg m) { return m.Mine ? MaxBubble() : Math.Max(120, Width - 20); }
+  Size OwnPicSize(OsMsg m) {
+    float k = Math.Min(1f, Math.Min(Math.Min(240, MaxBubble()) / (float)m.PicW, 300f / m.PicH));
+    return new Size(Math.Max(70, (int)(m.PicW * k)), Math.Max(50, (int)(m.PicH * k)));
+  }
+  Size OwnTextSize(OsMsg m) { return TextRenderer.MeasureText(m.Say, MsgFont(m), new Size(MaxFor(m) - 28 - 32, int.MaxValue), WrapFlags); }
+  static bool OwnEmo(OsMsg m) { return m.Type == "own" && OsUi.HasEmo(m.Emo); }
   Size BubbleSize(OsMsg m) {
+    if (OwnEmo(m)) {
+      if (m.Say == "") return new Size(72, 62);
+      Size os = OwnTextSize(m);
+      return new Size(Math.Min(MaxFor(m), os.Width + 28 + 32), Math.Max(os.Height, 24) + 18);
+    }
     if (m.Type == "police" || m.Type == "danger") return new Size(56, 46); // only the emoji, no text
     if (m.Type == "nod" || m.Type == "lick") { // the word + the color emoji
       Size ns = TextRenderer.MeasureText(m.Type == "lick" ? OsUi.LickWord : OsUi.NodWord, MsgFont(m));
@@ -788,6 +837,7 @@ public class ChatView : Control {
     ContextMenuStrip cm = new ContextMenuStrip(); cm.Font = new Font("Segoe UI", 10f);
     cm.Items.Add(m.Type == "gif" ? "Copy GIF link" : "Copy message", null, delegate { CopyOne(m); });
     cm.Items.Add(selected.Contains(SelKey(m)) ? "Unselect" : "Select", null, delegate { ToggleSel(m); });
+    if (m.Type == "own" && m.Snd != "" && App != null) cm.Items.Add("Play the sound", null, delegate { App.PlayOwn(m.Snd, m.SndExt); });
     if (selected.Count > 0) {
       cm.Items.Add("Copy " + selected.Count + " selected", null, delegate { CopySelection(); });
       cm.Items.Add("Clear selection", null, delegate { ClearSelection(); });
@@ -864,6 +914,7 @@ public class ChatView : Control {
     if (m.Type == "shot") return ShotSize(m).Height + 4 + 16 + 8 + (vu ? 18 : 0);
     int h = OsUi.IsChip(m.Type) ? 30 + 4 + 16 + 12 : BubbleSize(m).Height + 4 + 16 + 8;
     if (OsUi.IsPic(m.Type)) h += JokeSize(m.Type).Height + 6;
+    if (m.HasOwnPic) h += OwnPicSize(m).Height + 6;
     if (vu) h += 18;
     return h;
   }
@@ -971,6 +1022,17 @@ public class ChatView : Control {
             y += js.Height + 6;
           }
         }
+        if (m.HasOwnPic) {
+          Size os = OwnPicSize(m);
+          Rectangle or = new Rectangle(m.Mine ? Width - 14 - os.Width : 14, y, os.Width, os.Height);
+          using (GraphicsPath p = OsUi.Round(or, 16)) {
+            using (SolidBrush b = new SolidBrush(OsUi.Bubble)) g.FillPath(b, p);
+            if (m.Img != null) { Region old = g.Clip; g.SetClip(p); g.DrawImage(m.Img, or); g.Clip = old; }
+            else TextRenderer.DrawText(g, m.ImgFailed ? "Picture expired" : "Loading...", fMeta, or, OsUi.Mute, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+          }
+          shotRects.Add(new KeyValuePair<Rectangle, OsMsg>(or, m));
+          y += os.Height + 6;
+        }
         Size bs = BubbleSize(m);
         int x = m.Mine ? Width - 14 - bs.Width : 0;
         Rectangle r = new Rectangle(x, y, bs.Width, bs.Height);
@@ -979,6 +1041,13 @@ public class ChatView : Control {
         bool hasLink = OsUi.Links(m.Text).Count > 0;
         Font mf = hasLink ? (m.Mine ? fBodyU : fSerifU) : MsgFont(m);
         if (OsUi.EmojiFor(m.Type) != null) g.DrawImage(OsUi.EmojiFor(m.Type), new Rectangle(x + 14, y + 9, 28, 28));
+        else if (OwnEmo(m)) {
+          if (m.Say == "") OsUi.DrawEmo(g, m.Emo, new Rectangle(x + 14, y + 9, 44, 44));
+          else {
+            TextRenderer.DrawText(g, m.Say, MsgFont(m), new Rectangle(x + 14, y + 9, bs.Width - 60, bs.Height - 18), OsUi.Ink, fill, WrapFlags);
+            OsUi.DrawEmo(g, m.Emo, new Rectangle(x + bs.Width - 14 - 24, y + (bs.Height - 24) / 2, 24, 24));
+          }
+        }
         else if (m.Type == "nod" && OsUi.NodIcon() != null) {
           TextRenderer.DrawText(g, OsUi.NodWord, mf, new Rectangle(x + 14, y + 9, bs.Width - 56, bs.Height - 18), OsUi.Ink, fill, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
           g.DrawImage(OsUi.NodIcon(), new Rectangle(x + bs.Width - 14 - 24, y + (bs.Height - 24) / 2, 24, 24));
@@ -1081,12 +1150,13 @@ public class ChatForm : Form {
   Panel sig, bottom;
   RoundBtn bRed, bYel, bGrn;
   EditBox input;
-  IconBtn sendBtn, jokeBtn, shotBtn, cryBtn, angryBtn, cringeBtn, heartBtn, gifBtn, indiaBtn, foodBtn, policeBtn, nodBtn, dangerBtn, lickBtn;
+  IconBtn sendBtn, jokeBtn, shotBtn, cryBtn, angryBtn, cringeBtn, heartBtn, gifBtn, indiaBtn, foodBtn, policeBtn, nodBtn, dangerBtn, lickBtn, ownBtn;
   public bool Quitting;
   bool wide;
   SettingsView settings;
   FxView fxPage;
   GifView gifPage;
+  CreateView createPage;
 
   public ChatForm(OsApp app) {
     App = app;
@@ -1139,6 +1209,8 @@ public class ChatForm : Form {
     lickBtn.Click += delegate { App.Send(OsUi.LickText, "lick"); App.PlayLick(); FocusInput(); };
     dangerBtn = new IconBtn("danger"); dangerBtn.BackColor = OsUi.Box; bottom.Controls.Add(dangerBtn);
     dangerBtn.Click += delegate { App.Send(OsUi.DangerText, "danger"); App.PlayDanger(); FocusInput(); };
+    ownBtn = new IconBtn("own"); ownBtn.BackColor = OsUi.Box; bottom.Controls.Add(ownBtn);
+    ownBtn.Click += delegate { createPage.Open(); };
     policeBtn = new IconBtn("police"); policeBtn.BackColor = OsUi.Box; bottom.Controls.Add(policeBtn);
     policeBtn.Click += delegate {
       App.Send(OsUi.PoliceText, "police");
@@ -1168,13 +1240,15 @@ public class ChatForm : Form {
     bYel.Click += delegate { Signal("yellow"); };
     bGrn.Click += delegate { Signal("green"); };
     KeyDown += delegate(object o, KeyEventArgs e) { if (e.KeyData == (Keys.Control | Keys.V) && View.Focused) { e.SuppressKeyPress = true; PastePictures(); } };
-    KeyDown += delegate(object o, KeyEventArgs e) { if (e.KeyCode == Keys.Escape) { if (settings.Visible) settings.Visible = false; else if (fxPage.Visible) fxPage.Visible = false; else if (gifPage.Visible) gifPage.Visible = false; else if (View.HasSelection()) View.ClearSelection(); else Hide(); } };
+    KeyDown += delegate(object o, KeyEventArgs e) { if (e.KeyCode == Keys.Escape) { if (createPage.Visible) createPage.Back(); else if (settings.Visible) settings.Visible = false; else if (fxPage.Visible) fxPage.Visible = false; else if (gifPage.Visible) gifPage.Visible = false; else if (View.HasSelection()) View.ClearSelection(); else Hide(); } };
+    KeyDown += delegate(object o, KeyEventArgs e) { if (e.KeyData == (Keys.Control | Keys.V) && createPage.Visible && createPage.PasteFiles()) e.SuppressKeyPress = true; };
     settings = new SettingsView(this); settings.Visible = false;
     Controls.Add(settings);
     Head.Gear.Click += delegate { settings.Open(); };
     fxPage = new FxView(this); fxPage.Visible = false;
     gifPage = new GifView(this); gifPage.Visible = false; Controls.Add(gifPage);
     Controls.Add(fxPage);
+    createPage = new CreateView(this); createPage.Visible = false; Controls.Add(createPage);
     Head.Fx.Click += delegate { fxPage.Open(); };
     Head.Stop.Click += delegate { App.StopSounds(); };
     // the stop button turns red while a sound is playing
@@ -1210,14 +1284,16 @@ public class ChatForm : Form {
     if (settings != null) settings.Bounds = new Rectangle(1, 1, w, h);
     if (fxPage != null) fxPage.Bounds = new Rectangle(1, 1, w, h);
     if (gifPage != null) gifPage.Bounds = new Rectangle(1, 1, w, h);
+    if (createPage != null) createPage.Bounds = new Rectangle(1, 1, w, h);
   }
   public void ApplyTheme() {
     BackColor = OsUi.Line;
     foreach (Control c in new Control[] { Head, sig, View, bottom, Head.Gear, Head.Fx, Head.Stop, Head.Min, Head.Expand, Head.Close, bRed, bYel, bGrn }) { c.BackColor = OsUi.Bg; c.Invalidate(); }
-    input.BackColor = OsUi.Box; input.ForeColor = OsUi.Ink; sendBtn.BackColor = OsUi.Box; sendBtn.Invalidate(); jokeBtn.BackColor = OsUi.Box; jokeBtn.Invalidate(); cryBtn.BackColor = OsUi.Box; cryBtn.Invalidate(); angryBtn.BackColor = OsUi.Box; angryBtn.Invalidate(); cringeBtn.BackColor = OsUi.Box; cringeBtn.Invalidate(); heartBtn.BackColor = OsUi.Box; heartBtn.Invalidate(); gifBtn.BackColor = OsUi.Box; gifBtn.Invalidate(); indiaBtn.BackColor = OsUi.Box; indiaBtn.Invalidate(); foodBtn.BackColor = OsUi.Box; foodBtn.Invalidate(); policeBtn.BackColor = OsUi.Box; policeBtn.Invalidate(); dangerBtn.BackColor = OsUi.Box; dangerBtn.Invalidate(); nodBtn.BackColor = OsUi.Box; nodBtn.Invalidate(); lickBtn.BackColor = OsUi.Box; lickBtn.Invalidate(); shotBtn.BackColor = OsUi.Box; shotBtn.Invalidate();
+    input.BackColor = OsUi.Box; input.ForeColor = OsUi.Ink; sendBtn.BackColor = OsUi.Box; sendBtn.Invalidate(); jokeBtn.BackColor = OsUi.Box; jokeBtn.Invalidate(); cryBtn.BackColor = OsUi.Box; cryBtn.Invalidate(); angryBtn.BackColor = OsUi.Box; angryBtn.Invalidate(); cringeBtn.BackColor = OsUi.Box; cringeBtn.Invalidate(); heartBtn.BackColor = OsUi.Box; heartBtn.Invalidate(); gifBtn.BackColor = OsUi.Box; gifBtn.Invalidate(); indiaBtn.BackColor = OsUi.Box; indiaBtn.Invalidate(); foodBtn.BackColor = OsUi.Box; foodBtn.Invalidate(); policeBtn.BackColor = OsUi.Box; policeBtn.Invalidate(); dangerBtn.BackColor = OsUi.Box; dangerBtn.Invalidate(); nodBtn.BackColor = OsUi.Box; nodBtn.Invalidate(); lickBtn.BackColor = OsUi.Box; lickBtn.Invalidate(); ownBtn.BackColor = OsUi.Box; ownBtn.Invalidate(); shotBtn.BackColor = OsUi.Box; shotBtn.Invalidate();
     settings.ApplyTheme();
     fxPage.ApplyTheme();
     gifPage.ApplyTheme();
+    createPage.ApplyTheme();
     Invalidate(true);
   }
   void LayoutSignals() {
@@ -1229,7 +1305,7 @@ public class ChatForm : Form {
   void LayoutBottom() {
     int boxW = bottom.Width - 24;
     // top bar: all the emoji buttons, spread evenly
-    IconBtn[] em = new IconBtn[] { jokeBtn, cryBtn, angryBtn, cringeBtn, heartBtn, indiaBtn, foodBtn, policeBtn, nodBtn, lickBtn, dangerBtn };
+    IconBtn[] em = new IconBtn[] { jokeBtn, cryBtn, angryBtn, cringeBtn, heartBtn, indiaBtn, foodBtn, policeBtn, nodBtn, lickBtn, dangerBtn, ownBtn };
     int step = Math.Min(54, (boxW - 16) / em.Length);
     int ex = 12 + (boxW - step * em.Length) / 2;
     for (int i = 0; i < em.Length; i++) em[i].Bounds = new Rectangle(ex + i * step + (step - 32) / 2, 11, 32, 30);
@@ -1581,6 +1657,355 @@ public class FxView : Control {
     Graphics g = e.Graphics; g.Clear(BackColor);
     TextRenderer.DrawText(g, "Sound effects", fTitle, new Point(16, 10), OsUi.Ink);
     TextRenderer.DrawText(g, "Click one: it plays here and on your colleague's PC", fSub, new Point(18, 41), OsUi.Mute);
+  }
+}
+
+// a square of the "New creation" page: drop a file on it or click it
+public class DropTile : Control {
+  public Image Pic;
+  public string Head = "", Hint = "", Value = "";
+  bool hover;
+  Font fHead = new Font("Segoe UI Semibold", 10.5f);
+  Font fHint = new Font("Segoe UI", 9f);
+  public DropTile(string head, string hint) {
+    SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+    Head = head; Hint = hint; Cursor = Cursors.Hand; BackColor = OsUi.Bg;
+  }
+  protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+  protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
+  protected override void OnPaint(PaintEventArgs e) {
+    Graphics g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias; g.Clear(OsUi.Bg);
+    using (GraphicsPath p = OsUi.Round(new RectangleF(1, 1, Width - 3, Height - 3), 16)) {
+      using (SolidBrush b = new SolidBrush(hover ? OsUi.Hover() : OsUi.Box)) g.FillPath(b, p);
+      if (Pic != null) {
+        Region old = g.Clip; g.SetClip(p);
+        float k = Math.Min(Width / (float)Pic.Width, Height / (float)Pic.Height);
+        int w = (int)(Pic.Width * k), h = (int)(Pic.Height * k);
+        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+        g.DrawImage(Pic, new Rectangle((Width - w) / 2, (Height - h) / 2, w, h));
+        g.Clip = old;
+      }
+      bool full = Pic != null || Value != "";
+      using (Pen pn = new Pen(full ? OsUi.Clay : OsUi.Mute, 1.5f)) { if (!full) pn.DashStyle = DashStyle.Dash; g.DrawPath(pn, p); }
+    }
+    if (Pic != null) return;
+    TextFormatFlags mid = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter;
+    TextRenderer.DrawText(g, Head, fHead, new Rectangle(8, Height / 2 - 34, Width - 16, 24), OsUi.Ink, mid);
+    TextRenderer.DrawText(g, Value != "" ? Value : Hint, fHint, new Rectangle(10, Height / 2 - 8, Width - 20, 44), Value != "" ? OsUi.Clay : OsUi.Mute, TextFormatFlags.HorizontalCenter | TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis);
+  }
+}
+
+// the emojis to choose from
+public class EmoGrid : Control {
+  public string Picked = "";
+  public const int Cell = 38;
+  int hover = -1;
+  public EmoGrid() {
+    SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+    Cursor = Cursors.Hand; BackColor = OsUi.Bg;
+  }
+  int Cols() { return Math.Max(1, Width / Cell); }
+  public int NeedHeight(int w) { int c = Math.Max(1, w / Cell); return ((OsUi.Emos.Length + c - 1) / c) * Cell; }
+  int Hit(Point p) { int c = p.X / Cell; if (p.X < 0 || p.Y < 0 || c >= Cols()) return -1; int i = (p.Y / Cell) * Cols() + c; return i < OsUi.Emos.Length ? i : -1; }
+  protected override void OnMouseMove(MouseEventArgs e) { base.OnMouseMove(e); int h = Hit(e.Location); if (h != hover) { hover = h; Invalidate(); } }
+  protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); hover = -1; Invalidate(); }
+  protected override void OnMouseClick(MouseEventArgs e) {
+    base.OnMouseClick(e);
+    int i = Hit(e.Location); if (i < 0) return;
+    Picked = Picked == OsUi.Emos[i] ? "" : OsUi.Emos[i];
+    Invalidate();
+  }
+  protected override void OnPaint(PaintEventArgs e) {
+    Graphics g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias; g.Clear(OsUi.Bg);
+    if (!OsUi.HasEmo(OsUi.Emos[0])) { TextRenderer.DrawText(g, "Emojis are downloading, open this page again in a moment.", Font, new Point(2, 4), OsUi.Mute); return; }
+    int cols = Cols();
+    for (int i = 0; i < OsUi.Emos.Length; i++) {
+      Rectangle r = new Rectangle((i % cols) * Cell, (i / cols) * Cell, Cell, Cell);
+      if (!r.IntersectsWith(e.ClipRectangle)) continue;
+      bool on = Picked == OsUi.Emos[i];
+      if (on || i == hover) using (GraphicsPath p = OsUi.Round(new RectangleF(r.X + 1, r.Y + 1, Cell - 3, Cell - 3), 9)) {
+        using (SolidBrush b = new SolidBrush(OsUi.Hover())) g.FillPath(b, p);
+        if (on) using (Pen pn = new Pen(OsUi.Clay, 2f)) g.DrawPath(pn, p);
+      }
+      OsUi.DrawEmo(g, OsUi.Emos[i], new Rectangle(r.X + 6, r.Y + 6, Cell - 12, Cell - 12));
+    }
+  }
+}
+
+// one saved creation in the list: click to send it, the dots to edit or delete it
+public class OwnTile : Control {
+  public OwnItem Item;
+  Image thumb;
+  bool hover;
+  Font fText = new Font("Segoe UI Semibold", 10.5f);
+  Font fSub = new Font("Segoe UI", 8.5f);
+  public OwnTile(OwnItem it) {
+    SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+    Item = it; Cursor = Cursors.Hand; BackColor = OsUi.Bg;
+    if (it.PicW > 0) { try { using (MemoryStream ms = new MemoryStream(File.ReadAllBytes(it.PicFile))) using (Image im = Image.FromStream(ms)) thumb = new Bitmap(im); } catch { } }
+  }
+  protected override void Dispose(bool disposing) { if (disposing && thumb != null) { thumb.Dispose(); thumb = null; } base.Dispose(disposing); }
+  public bool OnDots(Point p) { return p.X >= Width - 46; }
+  protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+  protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
+  protected override void OnPaint(PaintEventArgs e) {
+    Graphics g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias; g.Clear(OsUi.Bg);
+    using (GraphicsPath p = OsUi.Round(new RectangleF(0.5f, 0.5f, Width - 2, Height - 2), 14)) {
+      using (SolidBrush b = new SolidBrush(hover ? OsUi.Hover() : OsUi.Box)) g.FillPath(b, p);
+      using (Pen pn = new Pen(OsUi.Line, 1f)) g.DrawPath(pn, p);
+    }
+    int x = 12;
+    if (thumb != null) {
+      Rectangle r = new Rectangle(x, 8, 44, 44);
+      using (GraphicsPath p = OsUi.Round(r, 9)) {
+        Region old = g.Clip; g.SetClip(p);
+        float k = Math.Max(44f / thumb.Width, 44f / thumb.Height);
+        float w = thumb.Width * k, h = thumb.Height * k;
+        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+        g.DrawImage(thumb, new RectangleF(r.X + (44 - w) / 2, r.Y + (44 - h) / 2, w, h));
+        g.Clip = old;
+      }
+      x += 54;
+    }
+    if (OsUi.HasEmo(Item.Emo)) { OsUi.DrawEmo(g, Item.Emo, new Rectangle(x, 14, 32, 32)); x += 42; }
+    List<string> has = new List<string>();
+    if (Item.PicW > 0) has.Add("picture");
+    if (Item.SndExt != "") has.Add("sound");
+    string sub = has.Count > 0 ? "With " + string.Join(" + ", has.ToArray()) : "Message";
+    bool one = Item.Say == "";
+    int tw = Width - 50 - x;
+    if (!one) TextRenderer.DrawText(g, Item.Say, fText, new Rectangle(x, 9, tw, 22), OsUi.Ink, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+    TextRenderer.DrawText(g, sub, fSub, new Rectangle(x, one ? 20 : 31, tw, 20), OsUi.Mute, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+    using (SolidBrush db = new SolidBrush(OsUi.Mute)) for (int i = -1; i <= 1; i++) g.FillEllipse(db, Width - 25 + i * 7 - 2, Height / 2f - 2, 4, 4);
+  }
+}
+
+// "My creations": make a message with your own text, emoji, picture and sound, then send it with one click
+public class CreateView : Control {
+  ChatForm form;
+  IconBtn close;
+  Panel list, ed, emoPanel;
+  RoundBtn newBtn, saveBtn, sendBtn;
+  DropTile picTile, sndTile;
+  EmoGrid grid;
+  TextBox say;
+  Font fTitle = new Font("Segoe UI Semibold", 14f);
+  Font fSub = new Font("Segoe UI", 9f);
+  Font fHead = new Font("Segoe UI Semibold", 9.5f);
+  OwnItem cur;
+  Bitmap pic; bool picChanged;
+  byte[] snd; string sndExt = "", sndName = ""; bool sndChanged;
+  const int MaxSound = 1900000;   // the free server refuses files over 2 MB
+  static readonly string[] PicExts = { ".jpg", ".jpeg", ".jfif", ".png", ".bmp", ".gif" };
+
+  public CreateView(ChatForm f) {
+    SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+    form = f; BackColor = OsUi.Bg;
+    close = new IconBtn("close"); Controls.Add(close);
+    close.Click += delegate { Back(); };
+    newBtn = new RoundBtn("+  New creation", OsUi.Clay, Color.White); Controls.Add(newBtn);
+    newBtn.Click += delegate { Edit(null); };
+    list = new Panel(); list.AutoScroll = true; list.BackColor = OsUi.Bg; Controls.Add(list);
+    ed = new Panel(); ed.BackColor = OsUi.Bg; ed.Visible = false; Controls.Add(ed);
+    ed.Paint += delegate(object o, PaintEventArgs e) {
+      Graphics g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias;
+      TextRenderer.DrawText(g, "TEXT", fHead, new Point(14, 162), OsUi.Mute);
+      TextRenderer.DrawText(g, "EMOJI", fHead, new Point(14, 236), OsUi.Mute);
+      using (GraphicsPath p = OsUi.Round(new RectangleF(16, 184, ed.Width - 33, 40), 14)) {
+        using (SolidBrush b = new SolidBrush(OsUi.Box)) g.FillPath(b, p);
+        using (Pen pn = new Pen(OsUi.Line, 1f)) g.DrawPath(pn, p);
+      }
+    };
+    picTile = new DropTile("Picture", "Drop it here, paste it or click"); ed.Controls.Add(picTile);
+    picTile.Click += delegate { PicClick(); };
+    sndTile = new DropTile("Sound", "Drop it here or click (mp3, wav)"); ed.Controls.Add(sndTile);
+    sndTile.Click += delegate { SndClick(); };
+    say = new TextBox(); say.BorderStyle = BorderStyle.None; say.Font = new Font("Segoe UI", 11f); say.MaxLength = 200;
+    say.BackColor = OsUi.Box; say.ForeColor = OsUi.Ink; ed.Controls.Add(say);
+    say.KeyDown += delegate(object o, KeyEventArgs e) { if (e.KeyCode == Keys.Enter) e.SuppressKeyPress = true; };
+    emoPanel = new Panel(); emoPanel.AutoScroll = true; emoPanel.BackColor = OsUi.Bg; ed.Controls.Add(emoPanel);
+    grid = new EmoGrid(); grid.Font = fSub; emoPanel.Controls.Add(grid);
+    saveBtn = new RoundBtn("Save", OsUi.Clay, Color.White); saveBtn.Dot = OsUi.Clay; ed.Controls.Add(saveBtn);
+    saveBtn.Click += delegate { Save(false); };
+    sendBtn = new RoundBtn("Save and send", OsUi.Clay, Color.White); ed.Controls.Add(sendBtn);
+    sendBtn.Click += delegate { Save(true); };
+    // files can be dropped anywhere on the page
+    if (Thread.CurrentThread.GetApartmentState() == ApartmentState.STA) AllowDrop = true;
+  }
+  protected override void OnDragEnter(DragEventArgs e) { base.OnDragEnter(e); e.Effect = e.Data.GetDataPresent(DataFormats.FileDrop) || e.Data.GetDataPresent(DataFormats.Bitmap) ? DragDropEffects.Copy : DragDropEffects.None; }
+  protected override void OnDragDrop(DragEventArgs e) {
+    base.OnDragDrop(e);
+    try {
+      string[] files = e.Data.GetData(DataFormats.FileDrop) as string[];
+      if (files != null) { BeginInvoke((MethodInvoker)delegate { TakeFiles(files); }); return; }
+      Image im = e.Data.GetData(DataFormats.Bitmap) as Image;
+      if (im != null) TakePic(im);
+    } catch { }
+  }
+  public void Open() {
+    if (!OsUi.HasEmo(OsUi.Emos[0])) form.App.FetchSounds();
+    ShowList(); Visible = true; BringToFront(); list.Focus();
+  }
+  // Esc or the X: from the editor to the list, from the list to the messages
+  public void Back() {
+    if (ed.Visible) { form.App.StopSounds(); ClearDraft(); ShowList(); return; }
+    Visible = false; form.FocusInput();
+  }
+  void ClearDraft() { cur = null; picTile.Pic = null; if (pic != null) pic.Dispose(); pic = null; snd = null; sndExt = ""; sndName = ""; picChanged = false; sndChanged = false; }
+  void ShowList() { ed.Visible = false; list.Visible = true; newBtn.Visible = true; Rebuild(); Invalidate(); }
+  void Edit(OwnItem it) {
+    ClearDraft();
+    cur = it;
+    say.Text = it == null ? "" : it.Say; grid.Picked = it == null ? "" : it.Emo;
+    if (it != null && it.PicW > 0) { try { using (MemoryStream ms = new MemoryStream(File.ReadAllBytes(it.PicFile))) using (Image im = Image.FromStream(ms)) pic = new Bitmap(im); } catch { } }
+    if (it != null && it.SndExt != "") { try { snd = File.ReadAllBytes(it.SndFile); sndExt = it.SndExt; sndName = it.SndName; } catch { } }
+    ShowTiles();
+    list.Visible = false; newBtn.Visible = false; ed.Visible = true; ed.BringToFront();
+    LayoutEd(); Invalidate(); grid.Invalidate(); say.Focus();
+  }
+  void ShowTiles() {
+    picTile.Pic = pic; picTile.Invalidate();
+    sndTile.Value = snd == null ? "" : (sndName != "" ? sndName : "sound" + sndExt); sndTile.Invalidate();
+  }
+  static void Tell(Control owner, string t) { MessageBox.Show(owner, t, "Office Signal"); }
+  void TakeFiles(string[] files) {
+    if (!ed.Visible) Edit(null);
+    foreach (string f in files) {
+      string x = Path.GetExtension(f).ToLowerInvariant();
+      try {
+        if (Array.IndexOf(PicExts, x) >= 0) { using (MemoryStream ms = new MemoryStream(File.ReadAllBytes(f))) using (Image im = Image.FromStream(ms)) TakePic(im); }
+        else if (Array.IndexOf(OsApp.SndExts, x) >= 0) TakeSound(f, x);
+        else Tell(form, "This file cannot be used: " + Path.GetFileName(f) + "\nPictures: jpg, png, bmp, gif. Sounds: mp3, wav, m4a, wma.");
+      } catch { Tell(form, "This file could not be opened: " + Path.GetFileName(f)); }
+    }
+  }
+  void TakePic(Image im) {
+    if (!ed.Visible) Edit(null);
+    Bitmap b = OsApp.FitPicture(im);
+    picTile.Pic = null; if (pic != null) pic.Dispose();
+    pic = b; picChanged = true; ShowTiles();
+  }
+  void TakeSound(string f, string x) {
+    byte[] d;
+    using (FileStream fs = File.OpenRead(f)) {
+      bool big = fs.Length > MaxSound;
+      if (big && x != ".mp3") { Tell(form, "This sound is too big (2 MB at most). Use an mp3, or cut it shorter."); return; }
+      // a long mp3 keeps its beginning (about 2 minutes)
+      d = new byte[big ? MaxSound : (int)fs.Length];
+      int at = 0, n; while (at < d.Length && (n = fs.Read(d, at, d.Length - at)) > 0) at += n;
+      if (big) Tell(form, "This mp3 is long, so only its beginning is kept.");
+    }
+    if (d.Length == 0) return;
+    snd = d; sndExt = x; sndName = Path.GetFileName(f); sndChanged = true; ShowTiles();
+  }
+  public bool PasteFiles() {
+    try {
+      if (Clipboard.ContainsFileDropList()) {
+        List<string> fl = new List<string>(); foreach (string f in Clipboard.GetFileDropList()) fl.Add(f);
+        TakeFiles(fl.ToArray()); return true;
+      }
+      if (!Clipboard.ContainsText() && Clipboard.ContainsImage()) { using (Image im = Clipboard.GetImage()) if (im != null) { TakePic(im); return true; } }
+    } catch { }
+    return false;
+  }
+  void Browse(bool picture) {
+    string got = null;
+    using (OpenFileDialog d = new OpenFileDialog()) {
+      d.Title = picture ? "Choose a picture" : "Choose a sound";
+      d.Filter = picture ? "Pictures|*.jpg;*.jpeg;*.jfif;*.png;*.bmp;*.gif" : "Sounds|*.mp3;*.wav;*.m4a;*.wma";
+      if (d.ShowDialog(form) == DialogResult.OK) got = d.FileName;
+    }
+    if (got != null) TakeFiles(new string[] { got });
+  }
+  void PicClick() {
+    if (pic == null) { Browse(true); return; }
+    ContextMenuStrip cm = new ContextMenuStrip(); cm.Font = new Font("Segoe UI", 10f);
+    cm.Items.Add("Change the picture", null, delegate { Browse(true); });
+    cm.Items.Add("Remove the picture", null, delegate { picTile.Pic = null; if (pic != null) pic.Dispose(); pic = null; picChanged = true; ShowTiles(); });
+    cm.Show(picTile, picTile.PointToClient(Cursor.Position));
+  }
+  void SndClick() {
+    if (snd == null) { Browse(false); return; }
+    ContextMenuStrip cm = new ContextMenuStrip(); cm.Font = new Font("Segoe UI", 10f);
+    cm.Items.Add("Listen (only here)", null, delegate { if (snd != null) form.App.PlayOwnBytes(snd, sndExt); });
+    cm.Items.Add("Stop", null, delegate { form.App.StopSounds(); });
+    cm.Items.Add("Change the sound", null, delegate { Browse(false); });
+    cm.Items.Add("Remove the sound", null, delegate { form.App.StopSounds(); snd = null; sndExt = ""; sndName = ""; sndChanged = true; ShowTiles(); });
+    cm.Show(sndTile, sndTile.PointToClient(Cursor.Position));
+  }
+  void Save(bool send) {
+    string t = say.Text.Replace('\r', ' ').Replace('\n', ' ').Trim();
+    if (t == "" && grid.Picked == "") { Tell(form, "Write a text or choose an emoji first."); return; }
+    OwnItem it = cur ?? new OwnItem();
+    if (it.Busy) { Tell(form, "This creation is still being sent. Try again in a moment."); return; }
+    if (!form.App.SaveMine(it, t, grid.Picked, picChanged, pic, sndChanged, snd, sndExt, sndName)) return;
+    ClearDraft(); ShowList();
+    if (send) { Visible = false; form.FocusInput(); form.App.SendMine(it); }
+  }
+  public void Rebuild() {
+    if (list == null) return;
+    Point keep = list.AutoScrollPosition;
+    list.SuspendLayout();
+    List<Control> old = new List<Control>(); foreach (Control c in list.Controls) old.Add(c);
+    list.Controls.Clear(); foreach (Control c in old) c.Dispose();
+    int w = list.ClientSize.Width - SystemInformation.VerticalScrollBarWidth - 4; if (w < 100) w = 100;
+    int y = 0;
+    if (form.App.Mine != null) foreach (OwnItem it0 in form.App.Mine) {
+      OwnItem it = it0;
+      OwnTile tl = new OwnTile(it); tl.Bounds = new Rectangle(0, y, w, 60); y += 68;
+      tl.MouseClick += delegate(object o, MouseEventArgs e) {
+        if (e.Button == MouseButtons.Left && !tl.OnDots(e.Location)) { Visible = false; form.FocusInput(); form.App.SendMine(it); return; }
+        ContextMenuStrip cm = new ContextMenuStrip(); cm.Font = new Font("Segoe UI", 10f);
+        cm.Items.Add("Edit", null, delegate { BeginInvoke((MethodInvoker)delegate { Edit(it); }); });
+        cm.Items.Add("Delete", null, delegate { BeginInvoke((MethodInvoker)delegate { AskDelete(it); }); });
+        cm.Show(tl, e.Location);
+      };
+      list.Controls.Add(tl);
+    }
+    if (y == 0) {
+      Label l = new Label(); l.Text = "Nothing here yet.\nClick \"New creation\", or drop a picture or a sound on this page."; l.Font = fSub; l.ForeColor = OsUi.Mute; l.BackColor = OsUi.Bg;
+      l.TextAlign = ContentAlignment.MiddleCenter; l.Bounds = new Rectangle(0, 30, w, 60); list.Controls.Add(l);
+    }
+    list.ResumeLayout();
+    try { list.AutoScrollPosition = new Point(-keep.X, -keep.Y); } catch { }
+  }
+  void AskDelete(OwnItem it) {
+    if (it.Busy) return;
+    using (ConfirmForm c = new ConfirmForm("Delete this creation?", "It is removed from this PC.", "Delete", OsUi.Red)) { if (c.ShowDialog(form) != DialogResult.Yes) return; }
+    form.App.DeleteMine(it); Rebuild();
+  }
+  public void ApplyTheme() {
+    foreach (Control c in new Control[] { this, close, list, ed, emoPanel, grid, picTile, sndTile, newBtn, saveBtn, sendBtn }) c.BackColor = OsUi.Bg;
+    say.BackColor = OsUi.Box; say.ForeColor = OsUi.Ink;
+    Rebuild(); Invalidate(true);
+  }
+  void LayoutEd() {
+    int w = ed.Width, tw = (w - 32 - 12) / 2;
+    picTile.Bounds = new Rectangle(16, 0, tw, 150);
+    sndTile.Bounds = new Rectangle(16 + tw + 12, 0, tw, 150);
+    say.Bounds = new Rectangle(30, 184 + (40 - say.PreferredHeight) / 2, w - 60, say.PreferredHeight);
+    emoPanel.Bounds = new Rectangle(14, 260, w - 20, Math.Max(40, ed.Height - 260 - 66));
+    int gw = Math.Max(EmoGrid.Cell, emoPanel.Width - SystemInformation.VerticalScrollBarWidth - 2);
+    grid.Size = new Size(gw, grid.NeedHeight(gw));
+    saveBtn.Bounds = new Rectangle(16, ed.Height - 54, 120, 42);
+    sendBtn.Bounds = new Rectangle(146, ed.Height - 54, w - 162, 42);
+  }
+  protected override void OnResize(EventArgs e) {
+    base.OnResize(e);
+    if (ed == null || sendBtn == null) return;
+    close.Bounds = new Rectangle(Width - 50, 16, 38, 38);
+    newBtn.Bounds = new Rectangle(16, 74, Width - 32, 42);
+    list.Bounds = new Rectangle(16, 128, Width - 20, Math.Max(40, Height - 138));
+    ed.Bounds = new Rectangle(0, 74, Width, Math.Max(40, Height - 74));
+    LayoutEd();
+    if (Visible && list.Visible) Rebuild();
+  }
+  protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); if (e.Button == MouseButtons.Left && e.Y < 70) OsNative.Drag(form); }
+  protected override void OnPaint(PaintEventArgs e) {
+    Graphics g = e.Graphics; g.Clear(BackColor);
+    bool editing = ed != null && ed.Visible;
+    TextRenderer.DrawText(g, !editing ? "My creations" : cur == null ? "New creation" : "Edit creation", fTitle, new Point(16, 10), OsUi.Ink);
+    TextRenderer.DrawText(g, editing ? "Add a text or an emoji, then a picture and a sound if you want" : "Click one: it is sent and plays on both PCs", fSub, new Point(18, 41), OsUi.Mute);
   }
 }
 
@@ -2174,7 +2599,8 @@ public class OsApp : ApplicationContext {
     try { OsNative.SetCurrentProcessExplicitAppUserModelID("RoboTalent.OfficeSignal"); } catch { }
     try { OsUi.SetTheme(!(File.Exists(Path.Combine(cfgDir, "theme.txt")) && File.ReadAllText(Path.Combine(cfgDir, "theme.txt")).Trim() == "dark")); } catch { OsUi.SetTheme(true); }
     AppIcon = OsUi.MakeIcon(64);
-    LoadVoice(); FetchSounds();
+    OsUi.EmoFile = Path.Combine(SoundDir(), "emoji1.png");
+    LoadVoice(); FetchSounds(); LoadMine();
     Chat = new ChatForm(this);
     IntPtr h1 = Chat.Handle;
     Pill = new PillForm(this);
@@ -2274,7 +2700,7 @@ public class OsApp : ApplicationContext {
   string SoundDir() { return Path.Combine(Path.Combine(cfgDir, "sounds"), SoundsVer); }
   public void FetchSounds() {
     ThreadPool.QueueUserWorkItem(delegate {
-      foreach (string k0 in new string[] { "red", "yellow", "green", "msg", "joke", "cry", "angry", "cringe", "heart", "india", "food", "danger", "fx1", "fx2", "fx3", "fx4", "fx5", "fx6", "police", "police.vid", "nod", "lick" }) {
+      foreach (string k0 in new string[] { "red", "yellow", "green", "msg", "joke", "cry", "angry", "cringe", "heart", "india", "food", "danger", "fx1", "fx2", "fx3", "fx4", "fx5", "fx6", "police", "police.vid", "nod", "lick", "emoji1.png" }) {
         string k = k0.IndexOf('.') > 0 ? k0 : k0 + ".wav";
         try {
           string f = Path.Combine(SoundDir(), k);
@@ -2513,6 +2939,133 @@ public class OsApp : ApplicationContext {
     if (VoiceOn) PlayFile("police");
     OsUi.ClipStart = DateTime.Now; OsUi.ClipKey = key;
   }
+  // ---- "My creations": the user's own mix of text, emoji, picture and sound (kept in mine\ on this PC) ----
+  public List<OwnItem> Mine = new List<OwnItem>();
+  public static readonly string[] SndExts = { ".mp3", ".wav", ".m4a", ".wma" };
+  string MineDir() { return Path.Combine(cfgDir, "mine"); }
+  string OwnCache() { return Path.Combine(cfgDir, "owncache"); }
+  void LoadMine() {
+    try {
+      if (!Directory.Exists(MineDir())) return;
+      string[] dirs = Directory.GetDirectories(MineDir()); Array.Sort(dirs, StringComparer.Ordinal);
+      foreach (string dir in dirs) {
+        try {
+          string f = Path.Combine(dir, "info.txt"); if (!File.Exists(f)) continue;
+          string[] l = File.ReadAllLines(f, Encoding.UTF8); if (l.Length < 6) continue;
+          OwnItem it = new OwnItem(); it.Id = Path.GetFileName(dir); it.Dir = dir;
+          it.Say = l[0]; it.Emo = l[1]; it.SndExt = l[2]; it.SndName = l[3];
+          int.TryParse(l[4], out it.PicW); int.TryParse(l[5], out it.PicH);
+          if (it.SndExt != "" && !File.Exists(it.SndFile)) { it.SndExt = ""; it.SndName = ""; }
+          if (!File.Exists(it.PicFile)) { it.PicW = 0; it.PicH = 0; }
+          Mine.Add(it);
+        } catch { }
+      }
+    } catch { }
+  }
+  // picChanged / sndChanged: false keeps the saved file as it is
+  public bool SaveMine(OwnItem it, string say, string emo, bool picChanged, Bitmap pic, bool sndChanged, byte[] snd, string sndExt, string sndName) {
+    try {
+      StopSounds();   // the old sound file may still be open
+      bool isNew = it.Id == "";
+      if (isNew) { it.Id = DateTime.UtcNow.Ticks.ToString("D20", CultureInfo.InvariantCulture); it.Dir = Path.Combine(MineDir(), it.Id); }
+      Directory.CreateDirectory(it.Dir);
+      if (picChanged) {
+        it.PicUrl = null; it.PicW = 0; it.PicH = 0;
+        if (pic != null) {
+          byte[] jpg = Jpeg(pic, 900, 88L);
+          File.WriteAllBytes(it.PicFile, jpg);
+          using (MemoryStream ms = new MemoryStream(jpg)) using (Image im = Image.FromStream(ms)) { it.PicW = im.Width; it.PicH = im.Height; }
+        } else if (File.Exists(it.PicFile)) File.Delete(it.PicFile);
+      }
+      if (sndChanged) {
+        it.SndUrl = null;
+        if (it.SndExt != "" && File.Exists(it.SndFile)) File.Delete(it.SndFile);
+        it.SndExt = ""; it.SndName = "";
+        if (snd != null) { it.SndExt = sndExt; it.SndName = sndName; File.WriteAllBytes(it.SndFile, snd); }
+      }
+      it.Say = say; it.Emo = emo;
+      File.WriteAllLines(Path.Combine(it.Dir, "info.txt"), new string[] { it.Say, it.Emo, it.SndExt, it.SndName, it.PicW.ToString(CultureInfo.InvariantCulture), it.PicH.ToString(CultureInfo.InvariantCulture) }, new UTF8Encoding(false));
+      if (isNew) Mine.Add(it);
+      return true;
+    } catch (Exception ex) { MessageBox.Show(Chat, "This could not be saved: " + ex.Message, "Office Signal"); return false; }
+  }
+  public void DeleteMine(OwnItem it) {
+    StopSounds();
+    Mine.Remove(it);
+    try { if (it.Id != "" && Directory.Exists(it.Dir)) Directory.Delete(it.Dir, true); } catch { }
+  }
+  string UploadMine(string file, string name) {
+    byte[] data = File.ReadAllBytes(file);
+    foreach (string s in servers) { string u = PutFile(s + "/" + Topic + "-files", data, name, 60000); if (!string.IsNullOrEmpty(u)) return u; }
+    return null;
+  }
+  public void SendMine(OwnItem it) {
+    if (it.Busy) return;
+    it.Busy = true;
+    Image preview = null;
+    if (it.PicW > 0) { try { preview = Image.FromStream(new MemoryStream(File.ReadAllBytes(it.PicFile))); } catch { } }
+    if (it.SndExt != "") PlayOwnFile(it.SndFile, false);
+    ThreadPool.QueueUserWorkItem(delegate {
+      bool ok = true;
+      string pu = null, su = "";
+      try {
+        // the free server keeps a file 3 hours: a link is used again for 90 minutes, then the file is sent again
+        if (it.PicW > 0) {
+          if (it.PicUrl == null || (DateTime.UtcNow - it.PicAt).TotalMinutes > 90) { it.PicUrl = UploadMine(it.PicFile, "picture.jpg"); it.PicAt = DateTime.UtcNow; }
+          pu = it.PicUrl; if (pu == null) ok = false;
+        }
+        if (ok && it.SndExt != "") {
+          if (it.SndUrl == null || (DateTime.UtcNow - it.SndAt).TotalMinutes > 90) { it.SndUrl = UploadMine(it.SndFile, "sound" + it.SndExt); it.SndAt = DateTime.UtcNow; }
+          su = it.SndUrl ?? ""; if (su == "") ok = false;
+        }
+      } catch { ok = false; }
+      Ui(delegate {
+        it.Busy = false;
+        if (!ok) { MessageBox.Show(Chat, "Your creation could not be sent. Check the internet and try again.", "Office Signal"); return; }
+        SendMsg(it.FullText, "own", pu, preview, it, su);
+      });
+    });
+  }
+  // only files sent through the message servers are opened
+  bool OwnUrl(string u) {
+    if (string.IsNullOrEmpty(u)) return false;
+    foreach (string s in servers) if (u.StartsWith(s + "/file/", StringComparison.OrdinalIgnoreCase)) return true;
+    return false;
+  }
+  // always: true plays it even when the voice is off (the Listen button)
+  public void PlayOwnFile(string f, bool always) {
+    Duck();
+    if (!VoiceOn && !always) return;
+    StopSounds(); PlayMp3(f);
+  }
+  public void PlayOwnBytes(byte[] data, string ext) {
+    try {
+      StopSounds();
+      Directory.CreateDirectory(OwnCache());
+      string f = Path.Combine(OwnCache(), "listen" + ext);
+      File.WriteAllBytes(f, data); PlayOwnFile(f, true);
+    } catch { }
+  }
+  public void PlayOwn(string url, string ext) {
+    if (!OwnUrl(url) || Array.IndexOf(SndExts, ext) < 0) return;
+    Duck();
+    if (!VoiceOn) return;
+    ThreadPool.QueueUserWorkItem(delegate {
+      try {
+        Directory.CreateDirectory(OwnCache());
+        foreach (string old in Directory.GetFiles(OwnCache())) { try { if ((DateTime.UtcNow - File.GetLastWriteTimeUtc(old)).TotalDays > 2) File.Delete(old); } catch { } }
+        long hsh = 1469598103934665603L;
+        foreach (char ch in url) hsh = unchecked((hsh ^ ch) * 1099511628211L);
+        string f = Path.Combine(OwnCache(), hsh.ToString("x16", CultureInfo.InvariantCulture) + ext);
+        if (!File.Exists(f)) {
+          byte[] data;
+          using (WebClient wc = new WebClient()) data = wc.DownloadData(url);
+          File.WriteAllBytes(f, data);
+        }
+        Ui(delegate { PlayOwnFile(f, false); });
+      } catch { }
+    });
+  }
   // ---- sounds from myinstants.com (Morocco page), loaded on the PC and cached ----
   public List<string[]> WebFx = new List<string[]>();
   // GIPHY key for the GIF page (saved on this PC in giphy.txt)
@@ -2689,11 +3242,12 @@ public class OsApp : ApplicationContext {
       return ms.ToArray();
     }
   }
-  string PutFile(string topicUrl, byte[] data) {
+  string PutFile(string topicUrl, byte[] data) { return PutFile(topicUrl, data, "screen.jpg", 30000); }
+  string PutFile(string topicUrl, byte[] data, string fileName, int ms) {
     try {
       HttpWebRequest req = (HttpWebRequest)WebRequest.Create(topicUrl);
-      req.Method = "PUT"; req.Timeout = 30000; req.ReadWriteTimeout = 30000;
-      req.Headers["Filename"] = "screen.jpg";
+      req.Method = "PUT"; req.Timeout = ms; req.ReadWriteTimeout = ms;
+      req.Headers["Filename"] = fileName;
       req.ContentLength = data.Length;
       using (Stream rs = req.GetRequestStream()) rs.Write(data, 0, data.Length);
       using (WebResponse resp = req.GetResponse()) using (StreamReader sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8)) {
@@ -2803,6 +3357,11 @@ public class OsApp : ApplicationContext {
       m.C = S(inner, "c"); m.Text = S(inner, "text"); m.Type = S(inner, "type");
       m.Key = S(inner, "k"); if (m.Key == "") m.Key = id;
       m.Time = L(ev, "time"); m.SeenT = L(inner, "t"); m.Url = S(inner, "url");
+      if (m.Type == "own") {
+        m.Say = S(inner, "say"); m.Emo = S(inner, "emo"); m.Snd = S(inner, "snd"); m.SndExt = S(inner, "sx");
+        m.PicW = (int)Math.Max(0, Math.Min(4000, L(inner, "w"))); m.PicH = (int)Math.Max(0, Math.Min(4000, L(inner, "h")));
+        if (!OwnUrl(m.Url)) m.Url = "";
+      }
       m.Mine = m.C != "" ? m.C == Cid : m.Name == Name;
       return m;
     } catch { return null; }
@@ -2873,7 +3432,7 @@ public class OsApp : ApplicationContext {
       if (m.Time > lastOtherTime) lastOtherTime = m.Time;
       Chat.Head.Invalidate();
     }
-    if ((m.Type == "shot" || m.Type == "gif") && m.Img == null && m.Url != "") LoadShot(m);
+    if ((m.Type == "shot" || m.Type == "gif" || m.HasOwnPic) && m.Img == null && m.Url != "") LoadShot(m);
     Chat.View.Add(m);
     if (live && !m.Mine && m.Type == "live") { StartAlert("live", m.Name, ""); return; }
     if (!m.Mine && m.Type == "livestop") {
@@ -2895,11 +3454,12 @@ public class OsApp : ApplicationContext {
       if (m.Type == "danger") PlayDanger();
       if (m.Type == "nod") PlayNod();
       if (m.Type == "lick") PlayLick();
+      if (m.Type == "own" && m.Snd != "") PlayOwn(m.Snd, m.SndExt);
       if (m.Type == "police") PlayPolice(m.Key);
       if (m.Type == "fx") { if (m.Url != "") PlayWebFx(m.Url); else PlayFx(m.Text); }
       if (m.Type == "music") { MusicOffer = m.Name; offerSeen = DateTime.Now; if (Strip != null) Strip.Follow(); StartAlert("music", m.Name, "", false); litText["music"] = m.Name + " is sharing music - click to listen"; Pill.Invalidate(); return; }
       if (OsUi.IsSignal(m.Type)) StartAlert(m.Type, m.Name, m.Text);
-      else if (!ChatActive()) { Unread++; StartAlert("msg", m.Name, m.Text, !OsUi.IsPic(m.Type) && m.Type != "nod" && m.Type != "lick" && m.Type != "fx"); }
+      else if (!ChatActive()) { Unread++; StartAlert("msg", m.Name, m.Text, !OsUi.IsPic(m.Type) && m.Type != "nod" && m.Type != "lick" && m.Type != "fx" && !(m.Type == "own" && m.Snd != "")); }
       Pill.Invalidate();
     }
   }
@@ -2950,18 +3510,21 @@ public class OsApp : ApplicationContext {
     });
   }
   public void Send(string text, string type) { Send(text, type, null, null); }
-  public void Send(string text, string type, string url, Image img) {
+  public void Send(string text, string type, string url, Image img) { SendMsg(text, type, url, img, null, ""); }
+  void SendMsg(string text, string type, string url, Image img, OwnItem own, string snd) {
     Dictionary<string, object> d = new Dictionary<string, object>();
     string key = Cid + "-" + DateTime.UtcNow.Ticks.ToString(CultureInfo.InvariantCulture) + "-" + rnd.Next(100000).ToString(CultureInfo.InvariantCulture);
     d["name"] = Name; d["c"] = Cid; d["k"] = key; d["text"] = text ?? "";
     if (type != null) d["type"] = type;
     if (type == "seen") d["t"] = seenSent;
     if (url != null) d["url"] = url;
+    if (own != null) { d["say"] = own.Say; d["emo"] = own.Emo; d["snd"] = snd; d["sx"] = own.SndExt; d["w"] = own.PicW; d["h"] = own.PicH; }
     string body = new JavaScriptSerializer().Serialize(d);
     if (type != "seen" && type != "musicctl") {
       OsMsg m = new OsMsg();
       m.Name = Name; m.C = Cid; m.Text = text ?? ""; m.Type = type ?? ""; m.Key = key; m.Time = OsUi.Now(); m.Mine = true;
       m.Url = url ?? ""; m.Img = img;
+      if (own != null) { m.Say = own.Say; m.Emo = own.Emo; m.Snd = snd; m.SndExt = own.SndExt; m.PicW = own.PicW; m.PicH = own.PicH; }
       Deliver(m, false);
       Chat.View.ScrollToEnd();
     }
