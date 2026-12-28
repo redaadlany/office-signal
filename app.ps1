@@ -3,7 +3,7 @@
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing, Microsoft.VisualBasic
 try {
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-$global:appVersion = '2026-12-28.7'
+$global:appVersion = '2026-12-28.8'
 
 function Get-VerNum([string]$v) { try { $q = $v.Trim().Split('.'); return ([int64]($q[0].Replace('-', '')) * 1000 + [int64]$q[1]) } catch { return [int64]0 } }
 function Get-TextVer([string]$t) { if ($t -match "appVersion = '([^']+)'") { return $matches[1] } else { return '' } }
@@ -209,8 +209,8 @@ public static class OsUi {
       Bg = Color.FromArgb(250, 249, 245); Box = Color.White; Bubble = Color.FromArgb(240, 238, 230);
       Line = Color.FromArgb(229, 226, 216); Ink = Color.FromArgb(61, 57, 41); Mute = Color.FromArgb(135, 134, 127);
     } else {
-      Bg = Color.FromArgb(0, 0, 0); Box = Color.FromArgb(18, 18, 18); Bubble = Color.FromArgb(30, 30, 29);
-      Line = Color.FromArgb(44, 44, 42); Ink = Color.FromArgb(240, 238, 230); Mute = Color.FromArgb(166, 163, 154);
+      Bg = Color.FromArgb(38, 38, 36); Box = Color.FromArgb(48, 48, 46); Bubble = Color.FromArgb(20, 20, 19);
+      Line = Color.FromArgb(62, 62, 58); Ink = Color.FromArgb(240, 238, 230); Mute = Color.FromArgb(166, 163, 154);
     }
   }
   public static Color Clay = Color.FromArgb(217, 119, 87);
