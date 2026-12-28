@@ -3,7 +3,7 @@
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing, Microsoft.VisualBasic
 try {
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-$global:appVersion = '2026-12-28.4'
+$global:appVersion = '2026-12-28.5'
 
 function Get-VerNum([string]$v) { try { $q = $v.Trim().Split('.'); return ([int64]($q[0].Replace('-', '')) * 1000 + [int64]$q[1]) } catch { return [int64]0 } }
 function Get-TextVer([string]$t) { if ($t -match "appVersion = '([^']+)'") { return $matches[1] } else { return '' } }
@@ -463,6 +463,7 @@ public class EditBox : TextBox {
   List<string> undoT = new List<string>(); List<int> undoP = new List<int>();
   List<string> redoT = new List<string>(); List<int> redoP = new List<int>();
   string last = ""; int lastPos = 0; int lastTick = 0; bool busy;
+  public Func<bool> PastePicture; // returns true when the clipboard had a picture
   // text set by the app (message sent, page opened) starts a new history
   public override string Text {
     get { return base.Text; }
@@ -502,6 +503,7 @@ public class EditBox : TextBox {
   }
   protected override bool ProcessCmdKey(ref Message msg, Keys keyData) {
     if (keyData == (Keys.Control | Keys.A)) { SelectAll(); return true; }
+    if ((keyData == (Keys.Control | Keys.V) || keyData == (Keys.Shift | Keys.Insert)) && PastePicture != null && PastePicture()) return true;
     if (keyData == (Keys.Control | Keys.Z)) { Step(undoT, undoP, redoT, redoP); return true; }
     if (keyData == (Keys.Control | Keys.Y) || keyData == (Keys.Control | Keys.Shift | Keys.Z)) { Step(redoT, redoP, undoT, undoP); return true; }
     return base.ProcessCmdKey(ref msg, keyData);
@@ -736,6 +738,15 @@ public class ChatView : Control {
   }
   List<KeyValuePair<Rectangle, OsMsg>> shotRects = new List<KeyValuePair<Rectangle, OsMsg>>();
   List<KeyValuePair<Rectangle, OsMsg>> clipRects = new List<KeyValuePair<Rectangle, OsMsg>>();
+  // a pasted picture carries its size in the text ("pic:800x600"), so it is shown in its own shape
+  static bool IsPicture(OsMsg m) { return m.Type == "shot" && m.Text.StartsWith("pic:"); }
+  Size ShotSize(OsMsg m) {
+    if (!IsPicture(m)) return ShotSize();
+    string[] q = m.Text.Substring(4).Split('x'); int pw, ph;
+    if (q.Length != 2 || !int.TryParse(q[0], out pw) || !int.TryParse(q[1], out ph) || pw < 1 || ph < 1) return ShotSize();
+    float k = Math.Min(1f, Math.Min(Math.Min(240, MaxBubble()) / (float)pw, 300f / ph));
+    return new Size(Math.Max(70, (int)(pw * k)), Math.Max(50, (int)(ph * k)));
+  }
   Size ShotSize() { int w = Math.Min(240, MaxBubble()); return new Size(w, w * 9 / 16); }
   Size GifSize() { int w = Math.Min(200, MaxBubble()); return new Size(w, 150); }
   // selecting messages to copy them: click a message (Ctrl+click on a link), then "Copy"
@@ -841,7 +852,7 @@ public class ChatView : Control {
   }
   int ItemHeight(OsMsg m, bool vu) {
     if (m.Type == "gif") return GifSize().Height + 4 + 16 + 8 + (vu ? 18 : 0);
-    if (m.Type == "shot") return ShotSize().Height + 4 + 16 + 8 + (vu ? 18 : 0);
+    if (m.Type == "shot") return ShotSize(m).Height + 4 + 16 + 8 + (vu ? 18 : 0);
     int h = OsUi.IsChip(m.Type) ? 30 + 4 + 16 + 12 : BubbleSize(m).Height + 4 + 16 + 8;
     if (OsUi.IsPic(m.Type)) h += JokeSize(m.Type).Height + 6;
     if (vu) h += 18;
@@ -903,7 +914,7 @@ public class ChatView : Control {
         msgRects.Add(new KeyValuePair<Rectangle, OsMsg>(sr, m));
         TextRenderer.DrawText(g, meta + "  -  GIF", fMeta, new Rectangle(m.Mine ? 0 : sx + 6, y + ss.Height + 4, m.Mine ? Width - 20 : Width, 16), OsUi.Mute, m.Mine ? TextFormatFlags.Right : TextFormatFlags.Left);
       } else if (m.Type == "shot") {
-        Size ss = ShotSize();
+        Size ss = ShotSize(m);
         int sx = m.Mine ? Width - 14 - ss.Width : 14;
         Rectangle sr = new Rectangle(sx, y, ss.Width, ss.Height);
         using (GraphicsPath p = OsUi.Round(sr, 14)) {
@@ -915,12 +926,12 @@ public class ChatView : Control {
             g.DrawImage(m.Img, new Rectangle(sx + (ss.Width - iw) / 2, y + (ss.Height - ih) / 2, iw, ih));
             g.Clip = old;
           } else {
-            string st = m.ImgFailed ? "Screenshot expired" : "Loading screenshot...";
+            string st = m.ImgFailed ? (IsPicture(m) ? "Picture expired" : "Screenshot expired") : "Loading...";
             TextRenderer.DrawText(g, st, fMeta, sr, OsUi.Mute, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
           }
         }
         shotRects.Add(new KeyValuePair<Rectangle, OsMsg>(sr, m));
-        TextRenderer.DrawText(g, meta + "  -  Screenshot", fMeta, new Rectangle(m.Mine ? 0 : sx + 6, y + ss.Height + 4, m.Mine ? Width - 20 : Width, 16), OsUi.Mute, m.Mine ? TextFormatFlags.Right : TextFormatFlags.Left);
+        TextRenderer.DrawText(g, meta + (IsPicture(m) ? "  -  Picture" : "  -  Screenshot"), fMeta, new Rectangle(m.Mine ? 0 : sx + 6, y + ss.Height + 4, m.Mine ? Width - 20 : Width, 16), OsUi.Mute, m.Mine ? TextFormatFlags.Right : TextFormatFlags.Left);
       } else if (OsUi.IsChip(m.Type)) {
         string t = ChipText(m);
         Size ts = TextRenderer.MeasureText(t, fChip);
@@ -1056,7 +1067,7 @@ public class ChatForm : Form {
   public Header Head;
   Panel sig, bottom;
   RoundBtn bRed, bYel, bGrn;
-  TextBox input;
+  EditBox input;
   IconBtn sendBtn, jokeBtn, shotBtn, cryBtn, angryBtn, cringeBtn, heartBtn, gifBtn, indiaBtn, foodBtn, policeBtn, nodBtn, dangerBtn;
   public bool Quitting;
   bool wide;
@@ -1092,6 +1103,7 @@ public class ChatForm : Form {
     };
     input = new EditBox(); input.BorderStyle = BorderStyle.None; input.BackColor = OsUi.Box; input.ForeColor = OsUi.Ink; input.Font = new Font("Segoe UI", 11f);
     input.MaxLength = 2000;
+    input.PastePicture = PastePictures;
     sendBtn = new IconBtn("send"); sendBtn.BackColor = OsUi.Box;
     jokeBtn = new IconBtn("joke"); jokeBtn.BackColor = OsUi.Box;
     cryBtn = new IconBtn("cry"); cryBtn.BackColor = OsUi.Box; bottom.Controls.Add(cryBtn);
@@ -1140,6 +1152,7 @@ public class ChatForm : Form {
     bRed.Click += delegate { Signal("red"); };
     bYel.Click += delegate { Signal("yellow"); };
     bGrn.Click += delegate { Signal("green"); };
+    KeyDown += delegate(object o, KeyEventArgs e) { if (e.KeyData == (Keys.Control | Keys.V) && View.Focused) { e.SuppressKeyPress = true; PastePictures(); } };
     KeyDown += delegate(object o, KeyEventArgs e) { if (e.KeyCode == Keys.Escape) { if (settings.Visible) settings.Visible = false; else if (fxPage.Visible) fxPage.Visible = false; else if (gifPage.Visible) gifPage.Visible = false; else if (View.HasSelection()) View.ClearSelection(); else Hide(); } };
     settings = new SettingsView(this); settings.Visible = false;
     Controls.Add(settings);
@@ -1234,6 +1247,35 @@ public class ChatForm : Form {
     shot = OsApp.CaptureScreen();
     Show(); Activate();
     if (shot != null) App.SendShot(shot);
+  }
+  // Ctrl+V: send the pictures copied from the web, a screenshot or picture files
+  bool PastePictures() {
+    List<Bitmap> pics = new List<Bitmap>();
+    try {
+      if (Clipboard.ContainsFileDropList()) {
+        foreach (string f in Clipboard.GetFileDropList()) {
+          if (pics.Count >= 10) break;
+          string x = Path.GetExtension(f).ToLowerInvariant();
+          if (x != ".jpg" && x != ".jpeg" && x != ".jfif" && x != ".png" && x != ".bmp" && x != ".gif") continue;
+          try { using (MemoryStream ms = new MemoryStream(File.ReadAllBytes(f))) using (Image im = Image.FromStream(ms)) pics.Add(OsApp.FitPicture(im)); } catch { }
+        }
+      } else if (!Clipboard.ContainsText()) {
+        // the PNG copy keeps see-through parts right, use it when there is one
+        MemoryStream png = null;
+        try { png = Clipboard.GetData("PNG") as MemoryStream; } catch { }
+        if (png != null) { try { using (Image im = Image.FromStream(png)) pics.Add(OsApp.FitPicture(im)); } catch { } }
+        if (pics.Count == 0 && Clipboard.ContainsImage()) { using (Image im = Clipboard.GetImage()) if (im != null) pics.Add(OsApp.FitPicture(im)); }
+      }
+    } catch { }
+    if (pics.Count == 0) return false;
+    bool one = pics.Count == 1;
+    using (ConfirmForm c = new ConfirmForm(one ? "Send this picture?" : "Send " + pics.Count + " pictures?", "Press Enter to send, Esc to cancel.", one ? "Send picture" : "Send pictures", OsUi.Blue)) {
+      c.KeyDown += delegate(object o, KeyEventArgs e) { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; c.DialogResult = DialogResult.Yes; } };
+      if (c.ShowDialog(this) == DialogResult.Yes) { foreach (Bitmap b in pics) App.SendPicture(b); }
+    }
+    foreach (Bitmap b in pics) b.Dispose();
+    FocusInput();
+    return true;
   }
   void SendInput() {
     string t = input.Text.Trim();
@@ -2824,7 +2866,7 @@ public class OsApp : ApplicationContext {
       return;
     }
     if (live && !m.Mine && (m.Type == "shot" || m.Type == "gif")) {
-      if (!ChatActive()) { Unread++; StartAlert("msg", m.Name, m.Type == "gif" ? "sent a GIF" : "sent a screenshot", false); }
+      if (!ChatActive()) { Unread++; StartAlert("msg", m.Name, m.Type == "gif" ? "sent a GIF" : m.Text.StartsWith("pic:") ? "sent a picture" : "sent a screenshot", false); }
       Pill.Invalidate();
     } else if (live && !m.Mine) {
       if (m.Type == "joke") PlayJoke();
@@ -2859,7 +2901,25 @@ public class OsApp : ApplicationContext {
       });
     });
   }
-  public void SendShot(Bitmap shot) {
+  // a clean copy: turned the right way up, white behind see-through parts, at most 1920 px
+  public static Bitmap FitPicture(Image im) {
+    try {
+      if (Array.IndexOf(im.PropertyIdList, 0x0112) >= 0) {
+        int o = BitConverter.ToUInt16(im.GetPropertyItem(0x0112).Value, 0);
+        if (o == 3) im.RotateFlip(RotateFlipType.Rotate180FlipNone);
+        else if (o == 6) im.RotateFlip(RotateFlipType.Rotate90FlipNone);
+        else if (o == 8) im.RotateFlip(RotateFlipType.Rotate270FlipNone);
+      }
+    } catch { }
+    float k = Math.Min(1f, 1920f / Math.Max(im.Width, im.Height));
+    int w = Math.Max(1, (int)(im.Width * k)), h = Math.Max(1, (int)(im.Height * k));
+    Bitmap b = new Bitmap(w, h);
+    using (Graphics g = Graphics.FromImage(b)) { g.Clear(Color.White); g.InterpolationMode = InterpolationMode.HighQualityBicubic; g.DrawImage(im, new Rectangle(0, 0, w, h)); }
+    return b;
+  }
+  public void SendPicture(Bitmap pic) { SendShot(pic, "pic:" + pic.Width + "x" + pic.Height); }
+  public void SendShot(Bitmap shot) { SendShot(shot, ""); }
+  void SendShot(Bitmap shot, string info) {
     byte[] jpg = Jpeg(shot, 1920, 90L);
     Image preview = new Bitmap(shot);
     ThreadPool.QueueUserWorkItem(delegate {
@@ -2867,8 +2927,8 @@ public class OsApp : ApplicationContext {
       foreach (string s in servers) { url = PutFile(s + "/" + Topic + "-files", jpg); if (url != null) break; }
       string u2 = url;
       Ui(delegate {
-        if (string.IsNullOrEmpty(u2)) { MessageBox.Show(Chat, "The screenshot could not be sent. Check the internet and try again.", "Office Signal"); return; }
-        Send("", "shot", u2, preview);
+        if (string.IsNullOrEmpty(u2)) { MessageBox.Show(Chat, "The picture could not be sent. Check the internet and try again.", "Office Signal"); return; }
+        Send(info, "shot", u2, preview);
       });
     });
   }
