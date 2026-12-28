@@ -3,7 +3,7 @@
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing, Microsoft.VisualBasic
 try {
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-$global:appVersion = '2026-12-28.9'
+$global:appVersion = '2026-12-28.10'
 
 function Get-VerNum([string]$v) { try { $q = $v.Trim().Split('.'); return ([int64]($q[0].Replace('-', '')) * 1000 + [int64]$q[1]) } catch { return [int64]0 } }
 function Get-TextVer([string]$t) { if ($t -match "appVersion = '([^']+)'") { return $matches[1] } else { return '' } }
@@ -718,6 +718,90 @@ public class IconBtn : Control {
   }
 }
 
+// snow mode: flakes fall over the messages and pile up on the bottom edge
+public class SnowField {
+  class Flake { public float X, Y, R, V, Amp, Ph, Rot, Spin; public int A; public bool Star; }
+  public static bool On;
+  static string FilePath() { return Path.Combine(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "OfficeSignal"), "snow.txt"); }
+  public static void LoadSetting() { try { On = File.Exists(FilePath()) && File.ReadAllText(FilePath()).Trim() == "on"; } catch { On = false; } }
+  public static void SaveSetting() { try { Directory.CreateDirectory(Path.GetDirectoryName(FilePath())); File.WriteAllText(FilePath(), On ? "on" : "off"); } catch { } }
+
+  const int Step = 8;
+  Random rnd = new Random();
+  List<Flake> flakes = new List<Flake>();
+  float[] pile = new float[0];
+  int w, h, last;
+  float time;
+
+  float Rnd(float a, float b) { return a + (float)rnd.NextDouble() * (b - a); }
+  Flake Make(bool anywhere) {
+    Flake f = new Flake();
+    float k = (float)Math.Pow(rnd.NextDouble(), 1.8); // many small ones, a few big ones
+    f.R = 1.1f + 3.4f * k; f.V = 20f + 34f * k + Rnd(0f, 10f);
+    f.Amp = Rnd(6f, 18f); f.Ph = Rnd(0f, 6.28f); f.Rot = Rnd(0f, 6.28f); f.Spin = Rnd(-0.7f, 0.7f);
+    f.A = 120 + (int)(110 * k); f.Star = f.R > 2.9f;
+    f.X = Rnd(0f, w); f.Y = anywhere ? Rnd(-10f, h) : -6f;
+    return f;
+  }
+  float Cap(int i) { return 7f + 3.5f * (float)Math.Sin(i * 0.31) + 2f * (float)Math.Sin(i * 0.83 + 1.7); }
+  public void Reset() { flakes.Clear(); pile = new float[0]; w = 0; h = 0; }
+  public void Advance(int width, int height) {
+    if (width < 20 || height < 20) return;
+    int now = Environment.TickCount;
+    float dt = Math.Min(0.1f, Math.Max(0f, unchecked(now - last) / 1000f)); last = now;
+    if (width != w || height != h) {
+      w = width; h = height; flakes.Clear();
+      int n = Math.Min(170, Math.Max(24, w * h / 3000));
+      for (int i = 0; i < n; i++) flakes.Add(Make(true));
+      float[] np = new float[w / Step + 2];
+      for (int i = 0; i < np.Length && i < pile.Length; i++) np[i] = pile[i];
+      pile = np;
+    }
+    time += dt;
+    for (int i = 0; i < flakes.Count; i++) {
+      Flake f = flakes[i];
+      f.Y += f.V * dt; f.Rot += f.Spin * dt;
+      f.X += (float)Math.Cos(time * 0.8f + f.Ph) * f.Amp * 0.8f * dt;
+      if (f.X < -8f) f.X = w + 6f; else if (f.X > w + 8f) f.X = -6f;
+      int c = Math.Max(0, Math.Min(pile.Length - 1, (int)Math.Round(f.X / Step)));
+      if (f.Y > h - pile[c]) {
+        for (int d = -1; d <= 1; d++) {
+          int q = c + d;
+          if (q >= 0 && q < pile.Length) pile[q] = Math.Min(Cap(q), pile[q] + (d == 0 ? 0.5f : 0.3f) * f.R / 2f);
+        }
+        flakes[i] = Make(false);
+      }
+    }
+  }
+  public void Draw(Graphics g) {
+    if (pile.Length < 2) return;
+    g.SmoothingMode = SmoothingMode.AntiAlias;
+    Color tint = OsUi.Light ? Color.FromArgb(142, 172, 208) : Color.White;
+    foreach (Flake f in flakes) {
+      Color c = Color.FromArgb(f.A, tint);
+      if (f.Star) {
+        using (Pen p = new Pen(c, 1.1f)) {
+          for (int a = 0; a < 3; a++) {
+            double t = f.Rot + a * Math.PI / 3;
+            float dx = (float)Math.Cos(t) * f.R * 1.25f, dy = (float)Math.Sin(t) * f.R * 1.25f;
+            g.DrawLine(p, f.X - dx, f.Y - dy, f.X + dx, f.Y + dy);
+          }
+        }
+      } else {
+        using (SolidBrush b = new SolidBrush(c)) g.FillEllipse(b, f.X - f.R, f.Y - f.R, f.R * 2f, f.R * 2f);
+      }
+    }
+    PointF[] top = new PointF[pile.Length];
+    for (int i = 0; i < pile.Length; i++) top[i] = new PointF(i * Step, h - pile[i] + 0.5f);
+    using (GraphicsPath gp = new GraphicsPath()) {
+      gp.AddCurve(top, 0.5f);
+      gp.AddLine(top[top.Length - 1].X, h + 4f, 0f, h + 4f);
+      gp.CloseFigure();
+      using (SolidBrush b = new SolidBrush(OsUi.Light ? Color.FromArgb(235, 222, 233, 245) : Color.FromArgb(235, 236, 241, 247))) g.FillPath(b, gp);
+    }
+  }
+}
+
 public class ChatView : Control {
   public List<OsMsg> Items = new List<OsMsg>();
   public long SeenUpTo;
@@ -741,6 +825,43 @@ public class ChatView : Control {
       if (GifDirty && Visible) { GifDirty = false; Invalidate(); }
     };
     gifTimer.Start();
+    snowTimer = new System.Windows.Forms.Timer(); snowTimer.Interval = 40;
+    snowTimer.Tick += delegate {
+      Form f = FindForm();
+      if (!Visible || f == null || f.WindowState == FormWindowState.Minimized) return;
+      snow.Advance(Width, Height);
+      snowTick = true; Invalidate(); snowTick = false;
+    };
+    ApplySnow();
+  }
+  // the messages are drawn once and kept, so moving the snow stays light for the PC
+  SnowField snow = new SnowField();
+  System.Windows.Forms.Timer snowTimer;
+  bool snowTick, chatDirty = true;
+  BufferedGraphicsContext chatCtx;
+  BufferedGraphics chatBuf;
+  Size chatBufSize;
+  void DropChatBuf() {
+    if (chatBuf != null) { chatBuf.Dispose(); chatBuf = null; }
+    if (chatCtx != null) { chatCtx.Dispose(); chatCtx = null; }
+  }
+  public void ApplySnow() {
+    snowTimer.Enabled = SnowField.On;
+    if (!SnowField.On) { snow.Reset(); DropChatBuf(); }
+    Invalidate();
+  }
+  protected override void OnInvalidated(InvalidateEventArgs e) { if (!snowTick) chatDirty = true; base.OnInvalidated(e); }
+  protected override void OnPaint(PaintEventArgs e) {
+    if (!SnowField.On || Width < 20 || Height < 20) { PaintChat(e.Graphics); return; }
+    if (chatBuf == null || chatBufSize != Size) {
+      DropChatBuf();
+      chatCtx = new BufferedGraphicsContext(); chatCtx.MaximumBuffer = new Size(Width + 1, Height + 1);
+      chatBuf = chatCtx.Allocate(e.Graphics, new Rectangle(0, 0, Width, Height));
+      chatBufSize = Size; chatDirty = true;
+    }
+    if (chatDirty) { chatDirty = false; PaintChat(chatBuf.Graphics); }
+    chatBuf.Render(e.Graphics);
+    snow.Draw(e.Graphics);
   }
   public static void GifFrame(object o, EventArgs e) { GifDirty = true; }
   int MaxBubble() { return Math.Max(120, (int)(Width * 0.78)); }
@@ -937,8 +1058,8 @@ public class ChatView : Control {
     int mx = MaxScroll(); if (scroll > mx) scroll = mx;
     Invalidate();
   }
-  protected override void OnPaint(PaintEventArgs e) {
-    Graphics g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias;
+  void PaintChat(Graphics g) {
+    g.SmoothingMode = SmoothingMode.AntiAlias;
     g.Clear(BackColor);
     if (Items.Count == 0) {
       TextRenderer.DrawText(g, Loaded ? "No messages yet.\nSay hello below." : "Loading...", fBody, new Rectangle(0, 0, Width, Height), OsUi.Mute, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.WordBreak);
@@ -2020,7 +2141,7 @@ public class SettingsView : Control {
   Rectangle segRect;
   KeyBox[] kb = new KeyBox[OsHotkeys.Count];
   TextBox[] vt = new TextBox[4];
-  Label resetKeys, voiceToggle, voiceTest;
+  Label resetKeys, voiceToggle, voiceTest, snowToggle;
   public SettingsView(ChatForm f) {
     SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
     form = f; BackColor = OsUi.Bg; Cursor = Cursors.Default;
@@ -2044,6 +2165,10 @@ public class SettingsView : Control {
     voiceToggle = new Label(); voiceToggle.AutoSize = true; voiceToggle.Cursor = Cursors.Hand; voiceToggle.Font = new Font("Segoe UI Semibold", 9f);
     voiceToggle.Click += delegate { form.App.VoiceOn = !form.App.VoiceOn; form.App.SaveVoice(); voiceToggle.Text = form.App.VoiceOn ? "Voice: on" : "Voice: off"; };
     Controls.Add(voiceToggle);
+    snowToggle = new Label(); snowToggle.AutoSize = false; snowToggle.TextAlign = ContentAlignment.MiddleRight; snowToggle.Cursor = Cursors.Hand; snowToggle.Font = new Font("Segoe UI Semibold", 9f);
+    snowToggle.Text = SnowField.On ? "Snow: on" : "Snow: off";
+    snowToggle.Click += delegate { SnowField.On = !SnowField.On; SnowField.SaveSetting(); snowToggle.Text = SnowField.On ? "Snow: on" : "Snow: off"; form.View.ApplySnow(); };
+    Controls.Add(snowToggle);
     voiceTest = new Label(); voiceTest.Text = "Test voice"; voiceTest.AutoSize = true; voiceTest.Cursor = Cursors.Hand; voiceTest.Font = new Font("Segoe UI", 9f, FontStyle.Underline);
     voiceTest.Click += delegate { form.App.Speak("red", form.App.Other != "" ? form.App.Other : form.App.Name, true); };
     Controls.Add(voiceTest);
@@ -2062,6 +2187,7 @@ public class SettingsView : Control {
     BackColor = OsUi.Bg; close.BackColor = OsUi.Bg; save.BackColor = OsUi.Bg;
     nameBox.BackColor = OsUi.Box; nameBox.ForeColor = OsUi.Ink;
     if (resetKeys != null) { resetKeys.BackColor = OsUi.Bg; resetKeys.ForeColor = OsUi.Blue; }
+    if (snowToggle != null) { snowToggle.BackColor = OsUi.Bg; snowToggle.ForeColor = OsUi.Blue; }
     if (voiceToggle != null) { voiceToggle.BackColor = OsUi.Bg; voiceToggle.ForeColor = OsUi.Blue; voiceTest.BackColor = OsUi.Bg; voiceTest.ForeColor = OsUi.Blue; }
     Invalidate(true);
   }
@@ -2075,6 +2201,7 @@ public class SettingsView : Control {
     for (int i = 0; i < OsHotkeys.Count; i++) if (kb[i] != null) kb[i].Bounds = new Rectangle(Width - 16 - kw, 356 + i * 44, kw, 36);
     int ry = 356 + OsHotkeys.Count * 44 + 4;
     if (resetKeys != null) resetKeys.Location = new Point(16, ry);
+    if (snowToggle != null) snowToggle.Bounds = new Rectangle(Width - 16 - 100, 82, 100, 26);
     if (voiceToggle != null) { voiceToggle.Location = new Point(Width - 16 - 150, ry); voiceTest.Location = new Point(Width - 16 - 70, ry); }
   }
   protected override void OnMouseDown(MouseEventArgs e) {
@@ -2600,7 +2727,7 @@ public class OsApp : ApplicationContext {
     try { OsUi.SetTheme(!(File.Exists(Path.Combine(cfgDir, "theme.txt")) && File.ReadAllText(Path.Combine(cfgDir, "theme.txt")).Trim() == "dark")); } catch { OsUi.SetTheme(true); }
     AppIcon = OsUi.MakeIcon(64);
     OsUi.EmoFile = Path.Combine(SoundDir(), "emoji1.png");
-    LoadVoice(); FetchSounds(); LoadMine();
+    LoadVoice(); FetchSounds(); LoadMine(); SnowField.LoadSetting();
     Chat = new ChatForm(this);
     IntPtr h1 = Chat.Handle;
     Pill = new PillForm(this);
