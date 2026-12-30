@@ -3,7 +3,7 @@
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing, Microsoft.VisualBasic
 try {
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-$global:appVersion = '2026-12-28.10'
+$global:appVersion = '2026-12-30.1'
 
 function Get-VerNum([string]$v) { try { $q = $v.Trim().Split('.'); return ([int64]($q[0].Replace('-', '')) * 1000 + [int64]$q[1]) } catch { return [int64]0 } }
 function Get-TextVer([string]$t) { if ($t -match "appVersion = '([^']+)'") { return $matches[1] } else { return '' } }
@@ -590,10 +590,38 @@ public class IconBtn : Control {
   public string Kind;
   public bool Outline;
   public bool Hot;
+  public OwnItem Item;   // "mine": one creation of the user
+  Image thumb;
   bool hover;
   public IconBtn(string kind) {
     SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
     Kind = kind; Cursor = Cursors.Hand; BackColor = OsUi.Bg;
+  }
+  public IconBtn(OwnItem it) : this("mine") {
+    Item = it;
+    if (it.PicW > 0) { try { using (MemoryStream ms = new MemoryStream(File.ReadAllBytes(it.PicFile))) using (Image im = Image.FromStream(ms)) thumb = new Bitmap(im, Math.Max(1, im.Width * 88 / Math.Max(im.Width, im.Height)), Math.Max(1, im.Height * 88 / Math.Max(im.Width, im.Height))); } catch { } }
+  }
+  protected override void Dispose(bool disposing) { if (disposing && thumb != null) { thumb.Dispose(); thumb = null; } base.Dispose(disposing); }
+  // the emoji of the creation; without one its picture, or the first letter of its text
+  void DrawMine(Graphics g, float cx, float cy) {
+    if (OsUi.HasEmo(Item.Emo)) { OsUi.DrawEmo(g, Item.Emo, new Rectangle((int)cx - 11, (int)cy - 11, 22, 22)); return; }
+    RectangleF r = new RectangleF(cx - 11, cy - 11, 22, 22);
+    using (GraphicsPath p = OsUi.Round(r, 6)) {
+      if (thumb != null) {
+        Region old = g.Clip; g.SetClip(p);
+        float k = Math.Max(22f / thumb.Width, 22f / thumb.Height), w = thumb.Width * k, h = thumb.Height * k;
+        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+        g.DrawImage(thumb, new RectangleF(cx - w / 2, cy - h / 2, w, h));
+        g.Clip = old;
+        return;
+      }
+      using (SolidBrush b = new SolidBrush(OsUi.Clay)) g.FillPath(b, p);
+    }
+    string s = Item.Say == "" ? "?" : StringInfo.GetNextTextElement(Item.Say).ToUpperInvariant();
+    using (Font f = new Font("Segoe UI Semibold", 9.5f)) using (StringFormat sf = new StringFormat()) {
+      sf.Alignment = StringAlignment.Center; sf.LineAlignment = StringAlignment.Center;
+      g.DrawString(s, f, Brushes.White, r, sf);
+    }
   }
   protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
   protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
@@ -699,6 +727,8 @@ public class IconBtn : Control {
           g.DrawLine(jp, cx - 5, cy - 4.5f, cx - 1.5f, cy - 2.5f); g.DrawLine(jp, cx + 5, cy - 4.5f, cx + 1.5f, cy - 2.5f);
           g.DrawArc(jp, cx - 4, cy + 2.5f, 8, 5, 200, 140);
         }
+      } else if (Kind == "mine") {
+        DrawMine(g, cx, cy);
       } else if (Kind == "own") {
         using (Pen op = new Pen(OsUi.Clay, 2f)) {
           op.StartCap = LineCap.Round; op.EndCap = LineCap.Round;
@@ -1271,7 +1301,10 @@ public class ChatForm : Form {
   Panel sig, bottom;
   RoundBtn bRed, bYel, bGrn;
   EditBox input;
-  IconBtn sendBtn, jokeBtn, shotBtn, cryBtn, angryBtn, cringeBtn, heartBtn, gifBtn, indiaBtn, foodBtn, policeBtn, nodBtn, dangerBtn, lickBtn, ownBtn;
+  IconBtn sendBtn, jokeBtn, shotBtn, cryBtn, angryBtn, cringeBtn, heartBtn, gifBtn, indiaBtn, foodBtn, policeBtn, nodBtn, dangerBtn, ownBtn;
+  List<IconBtn> mineBtns = new List<IconBtn>();   // the user's creations, in the icon bar
+  ToolTip mineTip = new ToolTip();
+  bool emoReady;
   public bool Quitting;
   bool wide;
   SettingsView settings;
@@ -1299,8 +1332,8 @@ public class ChatForm : Form {
     bottom = new Panel(); bottom.BackColor = OsUi.Bg;
     bottom.Paint += delegate(object o, PaintEventArgs e) {
       Graphics g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias;
-      using (GraphicsPath gp = OsUi.Round(new RectangleF(12, 50, bottom.Width - 24, 52), 18))
-      using (GraphicsPath ep = OsUi.Round(new RectangleF(12, 8, bottom.Width - 24, 36), 18)) {
+      using (GraphicsPath gp = OsUi.Round(new RectangleF(12, 50 + BarExtra(bottom.Width), bottom.Width - 24, 52), 18))
+      using (GraphicsPath ep = OsUi.Round(new RectangleF(12, 8, bottom.Width - 24, 36 + BarExtra(bottom.Width)), 18)) {
         using (SolidBrush b = new SolidBrush(OsUi.Box)) { g.FillPath(b, gp); g.FillPath(b, ep); }
         using (Pen p = new Pen(OsUi.Line, 1f)) { g.DrawPath(p, gp); g.DrawPath(p, ep); }
       }
@@ -1326,12 +1359,11 @@ public class ChatForm : Form {
     foodBtn.Click += delegate { App.Send(OsUi.FoodText, "food"); App.PlayFood(); FocusInput(); };
     nodBtn = new IconBtn("nod"); nodBtn.BackColor = OsUi.Box; bottom.Controls.Add(nodBtn);
     nodBtn.Click += delegate { App.Send(OsUi.NodText, "nod"); App.PlayNod(); FocusInput(); };
-    lickBtn = new IconBtn("lick"); lickBtn.BackColor = OsUi.Box; bottom.Controls.Add(lickBtn);
-    lickBtn.Click += delegate { App.Send(OsUi.LickText, "lick"); App.PlayLick(); FocusInput(); };
     dangerBtn = new IconBtn("danger"); dangerBtn.BackColor = OsUi.Box; bottom.Controls.Add(dangerBtn);
     dangerBtn.Click += delegate { App.Send(OsUi.DangerText, "danger"); App.PlayDanger(); FocusInput(); };
     ownBtn = new IconBtn("own"); ownBtn.BackColor = OsUi.Box; bottom.Controls.Add(ownBtn);
-    ownBtn.Click += delegate { createPage.Open(); };
+    ownBtn.Click += delegate { createPage.Open(null); };
+    mineTip.SetToolTip(ownBtn, "New creation");
     policeBtn = new IconBtn("police"); policeBtn.BackColor = OsUi.Box; bottom.Controls.Add(policeBtn);
     policeBtn.Click += delegate {
       App.Send(OsUi.PoliceText, "police");
@@ -1374,8 +1406,12 @@ public class ChatForm : Form {
     Head.Stop.Click += delegate { App.StopSounds(); };
     // the stop button turns red while a sound is playing
     System.Windows.Forms.Timer stopTimer = new System.Windows.Forms.Timer(); stopTimer.Interval = 300;
-    stopTimer.Tick += delegate { bool on = App.SoundPlaying(); if (Head.Stop.Hot != on) { Head.Stop.Hot = on; Head.Stop.Invalidate(); } };
+    stopTimer.Tick += delegate { bool on = App.SoundPlaying(); if (Head.Stop.Hot != on) { Head.Stop.Hot = on; Head.Stop.Invalidate(); }
+      // first start: the emoji picture has just been downloaded
+      if (!emoReady && OsUi.HasEmo(OsUi.Emos[0])) { emoReady = true; foreach (IconBtn mb in mineBtns) mb.Invalidate(); }
+    };
     stopTimer.Start();
+    MakeMine();
     DoLayout(); LayoutSignals(); LayoutBottom();
   }
   protected override CreateParams CreateParams {
@@ -1400,8 +1436,9 @@ public class ChatForm : Form {
     if (Head == null || sig == null || View == null || bottom == null) return;
     Head.Bounds = new Rectangle(1, 1, w, 70);
     sig.Bounds = new Rectangle(1, 71, w, 68);
-    bottom.Bounds = new Rectangle(1, h + 1 - 112, w, 112);
-    View.Bounds = new Rectangle(1, 139, w, h - 138 - 112);
+    int bh = 112 + BarExtra(w);
+    bottom.Bounds = new Rectangle(1, h + 1 - bh, w, bh);
+    View.Bounds = new Rectangle(1, 139, w, Math.Max(60, h - 138 - bh));
     if (settings != null) settings.Bounds = new Rectangle(1, 1, w, h);
     if (fxPage != null) fxPage.Bounds = new Rectangle(1, 1, w, h);
     if (gifPage != null) gifPage.Bounds = new Rectangle(1, 1, w, h);
@@ -1410,7 +1447,8 @@ public class ChatForm : Form {
   public void ApplyTheme() {
     BackColor = OsUi.Line;
     foreach (Control c in new Control[] { Head, sig, View, bottom, Head.Gear, Head.Fx, Head.Stop, Head.Min, Head.Expand, Head.Close, bRed, bYel, bGrn }) { c.BackColor = OsUi.Bg; c.Invalidate(); }
-    input.BackColor = OsUi.Box; input.ForeColor = OsUi.Ink; sendBtn.BackColor = OsUi.Box; sendBtn.Invalidate(); jokeBtn.BackColor = OsUi.Box; jokeBtn.Invalidate(); cryBtn.BackColor = OsUi.Box; cryBtn.Invalidate(); angryBtn.BackColor = OsUi.Box; angryBtn.Invalidate(); cringeBtn.BackColor = OsUi.Box; cringeBtn.Invalidate(); heartBtn.BackColor = OsUi.Box; heartBtn.Invalidate(); gifBtn.BackColor = OsUi.Box; gifBtn.Invalidate(); indiaBtn.BackColor = OsUi.Box; indiaBtn.Invalidate(); foodBtn.BackColor = OsUi.Box; foodBtn.Invalidate(); policeBtn.BackColor = OsUi.Box; policeBtn.Invalidate(); dangerBtn.BackColor = OsUi.Box; dangerBtn.Invalidate(); nodBtn.BackColor = OsUi.Box; nodBtn.Invalidate(); lickBtn.BackColor = OsUi.Box; lickBtn.Invalidate(); ownBtn.BackColor = OsUi.Box; ownBtn.Invalidate(); shotBtn.BackColor = OsUi.Box; shotBtn.Invalidate();
+    input.BackColor = OsUi.Box; input.ForeColor = OsUi.Ink; sendBtn.BackColor = OsUi.Box; sendBtn.Invalidate(); jokeBtn.BackColor = OsUi.Box; jokeBtn.Invalidate(); cryBtn.BackColor = OsUi.Box; cryBtn.Invalidate(); angryBtn.BackColor = OsUi.Box; angryBtn.Invalidate(); cringeBtn.BackColor = OsUi.Box; cringeBtn.Invalidate(); heartBtn.BackColor = OsUi.Box; heartBtn.Invalidate(); gifBtn.BackColor = OsUi.Box; gifBtn.Invalidate(); indiaBtn.BackColor = OsUi.Box; indiaBtn.Invalidate(); foodBtn.BackColor = OsUi.Box; foodBtn.Invalidate(); policeBtn.BackColor = OsUi.Box; policeBtn.Invalidate(); dangerBtn.BackColor = OsUi.Box; dangerBtn.Invalidate(); nodBtn.BackColor = OsUi.Box; nodBtn.Invalidate(); ownBtn.BackColor = OsUi.Box; ownBtn.Invalidate(); shotBtn.BackColor = OsUi.Box; shotBtn.Invalidate();
+    foreach (IconBtn mb in mineBtns) { mb.BackColor = OsUi.Box; mb.Invalidate(); }
     settings.ApplyTheme();
     fxPage.ApplyTheme();
     gifPage.ApplyTheme();
@@ -1425,16 +1463,48 @@ public class ChatForm : Form {
   }
   void LayoutBottom() {
     int boxW = bottom.Width - 24;
-    // top bar: all the emoji buttons, spread evenly
-    IconBtn[] em = new IconBtn[] { jokeBtn, cryBtn, angryBtn, cringeBtn, heartBtn, indiaBtn, foodBtn, policeBtn, nodBtn, lickBtn, dangerBtn, ownBtn };
-    int step = Math.Min(54, (boxW - 16) / em.Length);
-    int ex = 12 + (boxW - step * em.Length) / 2;
-    for (int i = 0; i < em.Length; i++) em[i].Bounds = new Rectangle(ex + i * step + (step - 32) / 2, 11, 32, 30);
+    // top bar: all the emoji buttons, then the user's creations and the + button, on more lines when needed
+    List<IconBtn> em = new List<IconBtn>(new IconBtn[] { jokeBtn, cryBtn, angryBtn, cringeBtn, heartBtn, indiaBtn, foodBtn, policeBtn, nodBtn, dangerBtn });
+    em.AddRange(mineBtns); em.Add(ownBtn);
+    int per = Math.Min(em.Count, BarPerLine(bottom.Width));
+    int step = Math.Min(54, (boxW - 16) / per), bw = Math.Min(32, step);
+    int ex = 12 + (boxW - step * per) / 2, dy = BarExtra(bottom.Width);
+    for (int i = 0; i < em.Count; i++) em[i].Bounds = new Rectangle(ex + (i % per) * step + (step - bw) / 2, 11 + (i / per) * BarLine, bw, 30);
     // under it: the text box, screen, GIF and send
-    input.Bounds = new Rectangle(28, 52 + (48 - input.PreferredHeight) / 2, boxW - 16 - 116, input.PreferredHeight);
-    shotBtn.Bounds = new Rectangle(12 + boxW - 110, 61, 30, 30);
-    gifBtn.Bounds = new Rectangle(12 + boxW - 78, 61, 30, 30);
-    sendBtn.Bounds = new Rectangle(12 + boxW - 44, 58, 36, 36);
+    input.Bounds = new Rectangle(28, dy + 52 + (48 - input.PreferredHeight) / 2, boxW - 16 - 116, input.PreferredHeight);
+    shotBtn.Bounds = new Rectangle(12 + boxW - 110, dy + 61, 30, 30);
+    gifBtn.Bounds = new Rectangle(12 + boxW - 78, dy + 61, 30, 30);
+    sendBtn.Bounds = new Rectangle(12 + boxW - 44, dy + 58, 36, 36);
+    bottom.Invalidate();
+  }
+  const int BarLine = 32;
+  static int BarPerLine(int w) { return Math.Max(1, (w - 24 - 16) / 30); }
+  // how much taller the icon bar is than one line
+  int BarExtra(int w) { int n = 11 + mineBtns.Count, per = BarPerLine(w); return ((n + per - 1) / per - 1) * BarLine; }
+  // one icon per creation: click sends it, right click edits or deletes it
+  void MakeMine() {
+    foreach (IconBtn b in mineBtns) { mineTip.SetToolTip(b, null); bottom.Controls.Remove(b); b.Dispose(); }
+    mineBtns.Clear();
+    foreach (OwnItem it0 in App.Mine) {
+      OwnItem it = it0;
+      IconBtn b = new IconBtn(it); b.BackColor = OsUi.Box;
+      b.MouseClick += delegate(object o, MouseEventArgs e) {
+        if (e.Button == MouseButtons.Left) { App.SendMine(it); FocusInput(); return; }
+        if (e.Button != MouseButtons.Right) return;
+        ContextMenuStrip cm = new ContextMenuStrip(); cm.Font = new Font("Segoe UI", 10f);
+        cm.Items.Add("Edit", null, delegate { BeginInvoke((MethodInvoker)delegate { createPage.Open(it); }); });
+        cm.Items.Add("Delete", null, delegate { BeginInvoke((MethodInvoker)delegate { DeleteMine(it); }); });
+        cm.Show(b, e.Location);
+      };
+      mineTip.SetToolTip(b, (it.Say == "" ? "" : it.Say + "\n") + "Right click: edit or delete");
+      bottom.Controls.Add(b); mineBtns.Add(b);
+    }
+  }
+  public void MineChanged() { MakeMine(); DoLayout(); LayoutBottom(); }
+  void DeleteMine(OwnItem it) {
+    if (it.Busy) return;
+    using (ConfirmForm c = new ConfirmForm("Delete this creation?", "It is removed from this PC.", "Delete", OsUi.Red)) { if (c.ShowDialog(this) != DialogResult.Yes) return; }
+    App.DeleteMine(it); MineChanged();
   }
   public void Place() {
     Rectangle wa = Screen.PrimaryScreen.WorkingArea;
@@ -1853,60 +1923,12 @@ public class EmoGrid : Control {
   }
 }
 
-// one saved creation in the list: click to send it, the dots to edit or delete it
-public class OwnTile : Control {
-  public OwnItem Item;
-  Image thumb;
-  bool hover;
-  Font fText = new Font("Segoe UI Semibold", 10.5f);
-  Font fSub = new Font("Segoe UI", 8.5f);
-  public OwnTile(OwnItem it) {
-    SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
-    Item = it; Cursor = Cursors.Hand; BackColor = OsUi.Bg;
-    if (it.PicW > 0) { try { using (MemoryStream ms = new MemoryStream(File.ReadAllBytes(it.PicFile))) using (Image im = Image.FromStream(ms)) thumb = new Bitmap(im); } catch { } }
-  }
-  protected override void Dispose(bool disposing) { if (disposing && thumb != null) { thumb.Dispose(); thumb = null; } base.Dispose(disposing); }
-  public bool OnDots(Point p) { return p.X >= Width - 46; }
-  protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
-  protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
-  protected override void OnPaint(PaintEventArgs e) {
-    Graphics g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias; g.Clear(OsUi.Bg);
-    using (GraphicsPath p = OsUi.Round(new RectangleF(0.5f, 0.5f, Width - 2, Height - 2), 14)) {
-      using (SolidBrush b = new SolidBrush(hover ? OsUi.Hover() : OsUi.Box)) g.FillPath(b, p);
-      using (Pen pn = new Pen(OsUi.Line, 1f)) g.DrawPath(pn, p);
-    }
-    int x = 12;
-    if (thumb != null) {
-      Rectangle r = new Rectangle(x, 8, 44, 44);
-      using (GraphicsPath p = OsUi.Round(r, 9)) {
-        Region old = g.Clip; g.SetClip(p);
-        float k = Math.Max(44f / thumb.Width, 44f / thumb.Height);
-        float w = thumb.Width * k, h = thumb.Height * k;
-        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-        g.DrawImage(thumb, new RectangleF(r.X + (44 - w) / 2, r.Y + (44 - h) / 2, w, h));
-        g.Clip = old;
-      }
-      x += 54;
-    }
-    if (OsUi.HasEmo(Item.Emo)) { OsUi.DrawEmo(g, Item.Emo, new Rectangle(x, 14, 32, 32)); x += 42; }
-    List<string> has = new List<string>();
-    if (Item.PicW > 0) has.Add("picture");
-    if (Item.SndExt != "") has.Add("sound");
-    string sub = has.Count > 0 ? "With " + string.Join(" + ", has.ToArray()) : "Message";
-    bool one = Item.Say == "";
-    int tw = Width - 50 - x;
-    if (!one) TextRenderer.DrawText(g, Item.Say, fText, new Rectangle(x, 9, tw, 22), OsUi.Ink, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
-    TextRenderer.DrawText(g, sub, fSub, new Rectangle(x, one ? 20 : 31, tw, 20), OsUi.Mute, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
-    using (SolidBrush db = new SolidBrush(OsUi.Mute)) for (int i = -1; i <= 1; i++) g.FillEllipse(db, Width - 25 + i * 7 - 2, Height / 2f - 2, 4, 4);
-  }
-}
-
-// "My creations": make a message with your own text, emoji, picture and sound, then send it with one click
+// make a message with your own text, emoji, picture and sound: it becomes an icon in the bar
 public class CreateView : Control {
   ChatForm form;
   IconBtn close;
-  Panel list, ed, emoPanel;
-  RoundBtn newBtn, saveBtn, sendBtn;
+  Panel ed, emoPanel;
+  RoundBtn saveBtn, sendBtn;
   DropTile picTile, sndTile;
   EmoGrid grid;
   TextBox say;
@@ -1924,10 +1946,7 @@ public class CreateView : Control {
     form = f; BackColor = OsUi.Bg;
     close = new IconBtn("close"); Controls.Add(close);
     close.Click += delegate { Back(); };
-    newBtn = new RoundBtn("+  New creation", OsUi.Clay, Color.White); Controls.Add(newBtn);
-    newBtn.Click += delegate { Edit(null); };
-    list = new Panel(); list.AutoScroll = true; list.BackColor = OsUi.Bg; Controls.Add(list);
-    ed = new Panel(); ed.BackColor = OsUi.Bg; ed.Visible = false; Controls.Add(ed);
+    ed = new Panel(); ed.BackColor = OsUi.Bg; Controls.Add(ed);
     ed.Paint += delegate(object o, PaintEventArgs e) {
       Graphics g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias;
       TextRenderer.DrawText(g, "TEXT", fHead, new Point(14, 162), OsUi.Mute);
@@ -1963,17 +1982,14 @@ public class CreateView : Control {
       if (im != null) TakePic(im);
     } catch { }
   }
-  public void Open() {
+  // null: a new creation
+  public void Open(OwnItem it) {
     if (!OsUi.HasEmo(OsUi.Emos[0])) form.App.FetchSounds();
-    ShowList(); Visible = true; BringToFront(); list.Focus();
+    Visible = true; BringToFront(); Edit(it);
   }
-  // Esc or the X: from the editor to the list, from the list to the messages
-  public void Back() {
-    if (ed.Visible) { form.App.StopSounds(); ClearDraft(); ShowList(); return; }
-    Visible = false; form.FocusInput();
-  }
+  // Esc or the X: back to the messages
+  public void Back() { form.App.StopSounds(); ClearDraft(); Visible = false; form.FocusInput(); }
   void ClearDraft() { cur = null; picTile.Pic = null; if (pic != null) pic.Dispose(); pic = null; snd = null; sndExt = ""; sndName = ""; picChanged = false; sndChanged = false; }
-  void ShowList() { ed.Visible = false; list.Visible = true; newBtn.Visible = true; Rebuild(); Invalidate(); }
   void Edit(OwnItem it) {
     ClearDraft();
     cur = it;
@@ -1981,7 +1997,6 @@ public class CreateView : Control {
     if (it != null && it.PicW > 0) { try { using (MemoryStream ms = new MemoryStream(File.ReadAllBytes(it.PicFile))) using (Image im = Image.FromStream(ms)) pic = new Bitmap(im); } catch { } }
     if (it != null && it.SndExt != "") { try { snd = File.ReadAllBytes(it.SndFile); sndExt = it.SndExt; sndName = it.SndName; } catch { } }
     ShowTiles();
-    list.Visible = false; newBtn.Visible = false; ed.Visible = true; ed.BringToFront();
     LayoutEd(); Invalidate(); grid.Invalidate(); say.Focus();
   }
   void ShowTiles() {
@@ -1990,7 +2005,6 @@ public class CreateView : Control {
   }
   static void Tell(Control owner, string t) { MessageBox.Show(owner, t, "Office Signal"); }
   void TakeFiles(string[] files) {
-    if (!ed.Visible) Edit(null);
     foreach (string f in files) {
       string x = Path.GetExtension(f).ToLowerInvariant();
       try {
@@ -2001,7 +2015,6 @@ public class CreateView : Control {
     }
   }
   void TakePic(Image im) {
-    if (!ed.Visible) Edit(null);
     Bitmap b = OsApp.FitPicture(im);
     picTile.Pic = null; if (pic != null) pic.Dispose();
     pic = b; picChanged = true; ShowTiles();
@@ -2060,45 +2073,13 @@ public class CreateView : Control {
     OwnItem it = cur ?? new OwnItem();
     if (it.Busy) { Tell(form, "This creation is still being sent. Try again in a moment."); return; }
     if (!form.App.SaveMine(it, t, grid.Picked, picChanged, pic, sndChanged, snd, sndExt, sndName)) return;
-    ClearDraft(); ShowList();
-    if (send) { Visible = false; form.FocusInput(); form.App.SendMine(it); }
-  }
-  public void Rebuild() {
-    if (list == null) return;
-    Point keep = list.AutoScrollPosition;
-    list.SuspendLayout();
-    List<Control> old = new List<Control>(); foreach (Control c in list.Controls) old.Add(c);
-    list.Controls.Clear(); foreach (Control c in old) c.Dispose();
-    int w = list.ClientSize.Width - SystemInformation.VerticalScrollBarWidth - 4; if (w < 100) w = 100;
-    int y = 0;
-    if (form.App.Mine != null) foreach (OwnItem it0 in form.App.Mine) {
-      OwnItem it = it0;
-      OwnTile tl = new OwnTile(it); tl.Bounds = new Rectangle(0, y, w, 60); y += 68;
-      tl.MouseClick += delegate(object o, MouseEventArgs e) {
-        if (e.Button == MouseButtons.Left && !tl.OnDots(e.Location)) { Visible = false; form.FocusInput(); form.App.SendMine(it); return; }
-        ContextMenuStrip cm = new ContextMenuStrip(); cm.Font = new Font("Segoe UI", 10f);
-        cm.Items.Add("Edit", null, delegate { BeginInvoke((MethodInvoker)delegate { Edit(it); }); });
-        cm.Items.Add("Delete", null, delegate { BeginInvoke((MethodInvoker)delegate { AskDelete(it); }); });
-        cm.Show(tl, e.Location);
-      };
-      list.Controls.Add(tl);
-    }
-    if (y == 0) {
-      Label l = new Label(); l.Text = "Nothing here yet.\nClick \"New creation\", or drop a picture or a sound on this page."; l.Font = fSub; l.ForeColor = OsUi.Mute; l.BackColor = OsUi.Bg;
-      l.TextAlign = ContentAlignment.MiddleCenter; l.Bounds = new Rectangle(0, 30, w, 60); list.Controls.Add(l);
-    }
-    list.ResumeLayout();
-    try { list.AutoScrollPosition = new Point(-keep.X, -keep.Y); } catch { }
-  }
-  void AskDelete(OwnItem it) {
-    if (it.Busy) return;
-    using (ConfirmForm c = new ConfirmForm("Delete this creation?", "It is removed from this PC.", "Delete", OsUi.Red)) { if (c.ShowDialog(form) != DialogResult.Yes) return; }
-    form.App.DeleteMine(it); Rebuild();
+    ClearDraft(); Visible = false; form.MineChanged(); form.FocusInput();
+    if (send) form.App.SendMine(it);
   }
   public void ApplyTheme() {
-    foreach (Control c in new Control[] { this, close, list, ed, emoPanel, grid, picTile, sndTile, newBtn, saveBtn, sendBtn }) c.BackColor = OsUi.Bg;
+    foreach (Control c in new Control[] { this, close, ed, emoPanel, grid, picTile, sndTile, saveBtn, sendBtn }) c.BackColor = OsUi.Bg;
     say.BackColor = OsUi.Box; say.ForeColor = OsUi.Ink;
-    Rebuild(); Invalidate(true);
+    Invalidate(true);
   }
   void LayoutEd() {
     int w = ed.Width, tw = (w - 32 - 12) / 2;
@@ -2115,18 +2096,14 @@ public class CreateView : Control {
     base.OnResize(e);
     if (ed == null || sendBtn == null) return;
     close.Bounds = new Rectangle(Width - 50, 16, 38, 38);
-    newBtn.Bounds = new Rectangle(16, 74, Width - 32, 42);
-    list.Bounds = new Rectangle(16, 128, Width - 20, Math.Max(40, Height - 138));
     ed.Bounds = new Rectangle(0, 74, Width, Math.Max(40, Height - 74));
     LayoutEd();
-    if (Visible && list.Visible) Rebuild();
   }
   protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); if (e.Button == MouseButtons.Left && e.Y < 70) OsNative.Drag(form); }
   protected override void OnPaint(PaintEventArgs e) {
     Graphics g = e.Graphics; g.Clear(BackColor);
-    bool editing = ed != null && ed.Visible;
-    TextRenderer.DrawText(g, !editing ? "My creations" : cur == null ? "New creation" : "Edit creation", fTitle, new Point(16, 10), OsUi.Ink);
-    TextRenderer.DrawText(g, editing ? "Add a text or an emoji, then a picture and a sound if you want" : "Click one: it is sent and plays on both PCs", fSub, new Point(18, 41), OsUi.Mute);
+    TextRenderer.DrawText(g, cur == null ? "New creation" : "Edit creation", fTitle, new Point(16, 10), OsUi.Ink);
+    TextRenderer.DrawText(g, "It becomes an icon in the bar: one click sends it", fSub, new Point(18, 41), OsUi.Mute);
   }
 }
 
